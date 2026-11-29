@@ -10,7 +10,7 @@
     "sim": "node tools/sim.mjs",
     "deploy:functions": "node tools/deploy-functions.mjs",
     "test:ui": "node --test --test-concurrency=1 tests/ui/*.test.mjs",
-    "test:db": "supabase test db && node --test --test-concurrency=1 tests/db/*.test.mjs"
+    "test:db": "node tests/db/run.mjs"
   },
   "devDependencies": {
     "axe-core": "4.10.2",
