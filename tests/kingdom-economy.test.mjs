@@ -545,3 +545,22 @@ test('without a settled, well-formed Kingdom, no material is rolled', () => {
   assert.equal(fightToVictory(bad, 11), n, 'a malformed one: no draw');
   assert.deepEqual(economyConfig(), TEST_ECONOMY);
 });
+
+// The same fights in the engine before K2-2 (main at 83215b6), recorded: the number of random draws
+// and the loot. A baseline independent of this change's code, so an extra draw common to every run of
+// it would still be seen.
+const BEFORE_K2_2 = {
+  1: { draws: 7, gold: 35, xp: 10 }, 2: { draws: 12, gold: 30, xp: 10 }, 3: { draws: 7, gold: 34, xp: 10 },
+  42: { draws: 7, gold: 31, xp: 10 }, 777: { draws: 7, gold: 33, xp: 10 }, 9001: { draws: 12, gold: 35, xp: 10 },
+};
+test("non-owners' fights match the engine before K2-2 draw for draw, with the economy closed and open", () => {
+  for (const open of [false, true]) {
+    if (open) { setKingdomConfig(TEST_CONFIG); setEconomyConfig(TEST_ECONOMY); }
+    for (const [seed, want] of Object.entries(BEFORE_K2_2)) {
+      const c = fighter(false);
+      const draws = fightToVictory(c, Number(seed));
+      assert.deepEqual({ draws, gold: c.gold, xp: c.xp }, want, `seed ${seed}, economy ${open ? 'open' : 'closed'}`);
+      assert.deepEqual([c.gems, c.inventory.map((i) => i.base)], [{}, ['sword_1', 'body_1']]);
+    }
+  }
+});
