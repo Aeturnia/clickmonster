@@ -32,14 +32,32 @@ const MD5_ROW = 19;
 const asserted = (rows) => (LOCAL_CRLF ? rows.filter((n) => n !== MD5_ROW) : rows);
 const notOkAsserted = (rows) => asserted(notOk(rows));
 
-// The function's statement in the migration, to put back after a mutation replaces it, and the sign
-// CHECK's rule, to put back after a mutation weakens it.
-const FN_START = MIGRATION.indexOf('create or replace function public.resource_ledger_add');
-const FN_END = MIGRATION.indexOf('end $$;', FN_START) + 'end $$;'.length;
-const FN_SQL = MIGRATION.slice(FN_START, FN_END);
-const SIGN_RULE = "       or (src in ('production', 'material_drop', 'refund') and v < 0)\n";
-assert.ok(FN_START >= 0 && FN_SQL.includes(SIGN_RULE), 'the migration has the function and its sign rule');
-const SIGN_CHECK = MIGRATION.match(/constraint resource_ledger_sign check \(([\s\S]*?)\),\n  constraint resource_ledger_count/)[1];
+// From the migration's own text, whatever its line endings: the function's statement, to put back after
+// a mutation replaces it, the same statement without its sign rule, and the sign CHECK's rule. Each is
+// cut from the text as it is, so what's put back is byte for byte what was applied.
+function extract(text) {
+  const start = text.indexOf('create or replace function public.resource_ledger_add');
+  const end = text.indexOf('end $$;', start) + 'end $$;'.length;
+  assert.ok(start >= 0 && end > start, 'the migration has the function');
+  const fn = text.slice(start, end);
+  const signRule = /^ *or \(src in \('production', 'material_drop', 'refund'\) and v < 0\)\r?\n/m;
+  assert.equal((fn.match(new RegExp(signRule.source, 'gm')) || []).length, 1, 'the function has its sign rule once');
+  const sign = text.match(/constraint resource_ledger_sign check \(([\s\S]*?)\),\r?\n {2}constraint resource_ledger_count/);
+  assert.ok(sign, 'the migration has the sign CHECK');
+  return { fn, fnWithoutSignRule: fn.replace(signRule, () => ''), signCheck: sign[1] };
+}
+const { fn: FN_SQL, fnWithoutSignRule: FN_WITHOUT_SIGN_RULE, signCheck: SIGN_CHECK } = extract(MIGRATION);
+
+test('the extraction works on LF and CRLF text alike, and cuts the text as it is', () => {
+  const lf = MIGRATION.replace(/\r\n/g, '\n');
+  const crlf = lf.replace(/\n/g, '\r\n');
+  const a = extract(lf), b = extract(crlf);
+  assert.equal(b.fn, a.fn.replace(/\n/g, '\r\n'), 'the CRLF function is the LF one with CRLF endings');
+  assert.ok(crlf.includes(b.fn) && lf.includes(a.fn), 'each is a verbatim slice of its text');
+  assert.equal(a.fn.split('\n').length - a.fnWithoutSignRule.split('\n').length, 1, 'LF: exactly one line removed');
+  assert.equal(b.fn.split('\r\n').length - b.fnWithoutSignRule.split('\r\n').length, 1, 'CRLF: exactly one line removed');
+  assert.equal(b.signCheck.replace(/\r\n/g, '\n'), a.signCheck, 'the sign CHECK is the same rule');
+});
 
 before(() => { connectLocal(); });
 
@@ -85,7 +103,7 @@ const MUTATIONS = [
     apply: ['create function public.k2_1_probe_trigger() returns trigger language plpgsql as $$ begin return new; end $$',
             `create trigger k2_1_probe before insert on ${TBL} for each row execute function public.k2_1_probe_trigger()`],
     undo: [`drop trigger if exists k2_1_probe on ${TBL}`, 'drop function if exists public.k2_1_probe_trigger()'], rows: [6] },
-  { name: 'the function replaced without its sign rule, keeping its signature and grants', apply: [FN_SQL.replace(SIGN_RULE, () => '')], undo: [FN_SQL], rows: [19] },
+  { name: 'the function replaced without its sign rule, keeping its signature and grants', apply: [FN_WITHOUT_SIGN_RULE], undo: [FN_SQL], rows: [19] },
 ];
 for (const m of MUTATIONS) {
   test(`resource_ledger_verify.sql reports ${m.name}, on row ${m.rows.join(', ')}`, () => {

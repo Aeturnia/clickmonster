@@ -79,7 +79,7 @@ Read these first:
     - **K-1 is complete.** #83 closes once the closing record is merged.
     - **Not authorized:** activation, balancing values (`CLAIM_MIN_LEVEL`, `CLAIM_COST`) and K-2's implementation. **Opening Kingdoms is a reviewed code change** in the site and both functions (plan section 3).
   - **The K-2 plan is accepted** (#84: resources, buildings and production): `docs/kingdoms-k2-plan.md`, revision 2, merged as PR #125 (`a31e9a0`, 2026-11-28), with the owner's decisions OD-1 to OD-5 ratified. `main`'s CI run 46176347600 passed.
-    - **K2-1, the database (the resource ledger), is authorized** (2026-11-28) and at its review gate. See `docs/kingdoms-k2-report.md`, section 1. The review of `4229232` accepted the design and asked for three verification corrections, K2-DB01 to K2-DB03, which the owner authorized with a test-run lock (2026-11-29; report 1.7). Its qualifications K2-1-Q1 to Q5 carry into K2-2, K2-4 and K2-5.
+    - **K2-1, the database (the resource ledger), is authorized** (2026-11-28) and at its review gate. See `docs/kingdoms-k2-report.md`, section 1. The review of `4229232` accepted the design and asked for three verification corrections, K2-DB01 to K2-DB03, which the owner authorized with a test-run lock (2026-11-29; report 1.7). The re-review of `f6fc992` resolved them and asked for one more, K2-DB04: the lock fails closed (report 1.9). Its qualifications K2-1-Q1 to Q5 carry into K2-2, K2-4 and K2-5.
     - **Not authorized:** K2-2 and the later stages (each needs its own authorization), any production step, activation and balancing values.
 - **#102, pending rewards delivered exactly once: fixed, deployed, accepted in independent review, and closed as completed** (2026-11-24, on the owner's authorization).
   - **The scope and reports:** `docs/pending-rewards-scope.md` and `docs/pending-rewards-report.md`.
@@ -292,7 +292,7 @@ Read these first:
   - **`resource_ledger_add(p_entries jsonb)`:** `security definer`, `service_role` only. One request's entries together, all or nothing; anything malformed is `MRARG` and records nothing. Returns the rows changed.
   - **Statistics only, best effort:** written after the hero's save commits, at most once (never retried after an ambiguous answer, K2-1-Q2). Nothing uncommitted or duplicated is recorded; an entry can be lost. Revoke and deletion forfeits aren't recorded.
   - **The checks:** `resource_ledger_precheck.sql`, `_verify.sql` (26 rows: the exact constraint definitions, columns, access lists and function md5; PostgreSQL 17 for `MAINTAIN`) and `_state.sql`, run against fixtures by `tests/db/resource-ledger-checks.test.mjs`. The check-file tests share `tests/db/local-db.mjs`.
-  - **One database test run at a time:** `npm run test:db` runs `tests/db/run.mjs` under a lock (`tests/db/lock.mjs`); a second run is refused, naming the holder. The check-file tests change the local database for a moment, so two runs at once interfere.
+  - **One database test run at a time:** `npm run test:db` runs `tests/db/run.mjs` under a lock (`tests/db/lock.mjs`); a second run is refused, naming the holder. It fails closed: created whole (a hard link), and an existing lock, even a stale or unreadable one, always refuses; a lock left by a killed run is removed by hand, after checking that no database test process remains. The check-file tests change the local database for a moment, so two runs at once interfere.
 - **Signing out and refused sessions** (`net.js`; `docs/sign-out-report.md`):
   - **`signOut()` and `endSession()`** end this device's session only (`scope: 'local'`), with a 5 s limit. If the library errs, runs out of time or leaves a session saved, they remove `clickmonster.auth` themselves (only if it is still the session being ended), keep the message in `sessionStorage` (`clickmonster.note`) and reload. `signOut()` is the player's own; `endSession()` says "Your session has ended".
   - **Other tabs** follow a removed session through a `storage` listener.
@@ -389,9 +389,9 @@ Read these first:
 ## Testing
 
 ```
-npm test                 # engine, entrance file checks, the first-paint tripwire, the public pages, news rules, the news page handler, the town rule, the log rules, the session rule, the pending-rewards staging rule, the Kingdom rules and the database test lock (114)
+npm test                 # engine, entrance file checks, the first-paint tripwire, the public pages, news rules, the news page handler, the town rule, the log rules, the session rule, the pending-rewards staging rule, the Kingdom rules and the database test lock (116)
 npm run test:ui          # browser UI tests: Playwright + axe, against a fake backend (365)
-npm run test:db          # database (pgTAP, 360: news 42, pending rewards 40, Kingdoms 140, the resource ledger 138) and API/function/recovery/session/pending-rewards/Kingdom-check/resource-ledger-check/Kingdom tests (87, plus 4 opt-in: 1, and the 3 closed-state checks), one run at a time (tests/db/run.mjs) on the LOCAL Supabase stack, with Mailpit
+npm run test:db          # database (pgTAP, 360: news 42, pending rewards 40, Kingdoms 140, the resource ledger 138) and API/function/recovery/session/pending-rewards/Kingdom-check/resource-ledger-check/Kingdom tests (88, plus 4 opt-in: 1, and the 3 closed-state checks), one run at a time (tests/db/run.mjs) on the LOCAL Supabase stack, with Mailpit
 npx playwright install chromium   # once
 ```
 
