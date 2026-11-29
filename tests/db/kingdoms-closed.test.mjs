@@ -87,7 +87,7 @@ test('Q2: claim and release are refused by the game function', { skip: SKIP }, a
 
 test('Q2: the admin function reports closed, and refuses every Kingdom change and a move into the Kingdom Zone', { skip: SKIP }, async () => {
   const meta = await call('admin', 'admin', 'meta');
-  assert.deepEqual(meta.body.kingdoms, { version: 1, open: false });
+  assert.deepEqual(meta.body.kingdoms, { version: 1, open: false, economy: { version: 1, open: false } }, 'K2-2: the economy closed too');
   assert.ok(!meta.body.zones.some((z) => z.id === KINGDOM_ZONE_ID), 'the Kingdom Zone is not registered');
   for (const [action, args] of [
     ['kingdomReserve', { x: 50, y: 50, reason: 'closed check' }],

@@ -68,7 +68,13 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
     let cap = null;
     try {
       const c = (await call('meta'))?.kingdoms;
-      if (c && Number(c.version) >= 1) cap = { version: Number(c.version), open: c.open === true };
+      if (c && Number(c.version) >= 1) {
+        // The economy's capability (K-2, plan 2.8): absent from admin v9, which drops an unknown
+        // multiplier and refuses an event that sets only that one.
+        const e = c.economy;
+        const economy = e && Number(e.version) >= 1 ? { version: Number(e.version), open: e.open === true } : null;
+        cap = { version: Number(c.version), open: c.open === true, economy };
+      }
     } catch { /* no capability */ }
     if (K() !== s || s.capSeq !== seq) return; // another sign-in, or a newer read of meta
     const had = !!s.cap;

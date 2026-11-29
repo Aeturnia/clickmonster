@@ -25,7 +25,7 @@ import { canSend } from '../../public/js/engine/chat.js';
 import { duel } from '../../public/js/engine/pvp.js';
 import { startHuntBattle, huntExchange } from '../../public/js/engine/hunt.js';
 import { setKingdomConfig, kingdomConfig, TEST_CONFIG } from '../../public/js/data/kingdoms.js';
-import { claimKingdom, releaseKingdom } from '../../public/js/engine/kingdom.js';
+import { claimKingdom, releaseKingdom, economyReady } from '../../public/js/engine/kingdom.js';
 import { checkNews, canDeleteNews } from '../../public/js/data/news.js';
 import { newsResponse } from '../../netlify/edge-functions/news.js';
 
@@ -192,13 +192,16 @@ export class FakeBackend {
   // kingdoms: open Kingdoms in the fake game function, with its test configuration, and seed the plot
   // table: { plots: [{ x, y, status, character_id? , name? }] }. Plots named by `name` belong to that
   // other hero. Every Kingdom request is recorded in kingdomCalls, closed or open.
+  // adminEconomy (K2-2): inside that capability, the economy's: absent (admin v9, deployed now),
+  // 'closed' or 'open' (meta.kingdoms.economy; docs/kingdoms-k2-plan.md 2.8).
   // adminKingdoms (K1-4): the admin function's Kingdoms capability, 'v8' (the deployed function),
   // 'closed' or 'open'; see adminKingdom() for its Kingdom actions.
-  constructor({ hero = makeHero(), players = [], chat = [], events = [], seed = 7, zones = [], quests = null, reports = null, worldEvents = [], activeHunts = [], news = [], kingdoms = null, adminKingdoms = null } = {}) {
+  constructor({ hero = makeHero(), players = [], chat = [], events = [], seed = 7, zones = [], quests = null, reports = null, worldEvents = [], activeHunts = [], news = [], kingdoms = null, adminKingdoms = null, adminEconomy = null } = {}) {
     this.kingdomsOpen = !!kingdoms;
     // The admin function's Kingdoms capability (K1-4, Q3): 'v8' (the deployed function: no kingdoms
     // key in meta, and no Kingdom actions), 'closed' or 'open'. By default, open with kingdoms, else v8.
     this.adminKingdoms = adminKingdoms || (kingdoms ? 'open' : 'v8');
+    this.adminEconomy = adminEconomy;
     this.adminKingdomCalls = []; // { action, args, account }: every Kingdom request to the admin function
     this.kingdomCalls = []; // { kind: 'read' | 'owners' | 'finder' | 'action', ... }
     this.nextPlotId = 101;
@@ -378,6 +381,13 @@ export class FakeBackend {
     const c = this.heroes[id];
     if (!c) throw Object.assign(new Error('Create a hero first.'), { status: 404 });
     const rng = this.rng;
+    // Kingdoms K2-2: starting and cancelling a construction, refused while the economy is closed, as
+    // the game function refuses them (the browser economy is always closed as shipped).
+    if (action === 'kingdomStart' || action === 'kingdomCancel') {
+      this.kingdomCalls.push({ kind: 'action', action, args });
+      economyReady(structuredClone(c));
+      throw FakeBackend.refusal(500, 'The fake backend has no Kingdom economy.');
+    }
     if (action === 'kingdomClaim' || action === 'kingdomRelease') {
       this.kingdomCalls.push({ kind: 'action', action, args });
       const charId = this.charIds[id];
@@ -696,7 +706,10 @@ export class FakeBackend {
       // adminKingdoms 'v8' is the deployed function, whose meta has no kingdoms key.
       case 'meta': {
         const out = { zones: Object.values(ZONES).map((z) => ({ id: z.id, name: z.name, size: z.size })), items: [] };
-        if (this.adminKingdoms !== 'v8') out.kingdoms = { version: 1, open: this.adminKingdoms === 'open' };
+        if (this.adminKingdoms !== 'v8') {
+          out.kingdoms = { version: 1, open: this.adminKingdoms === 'open' };
+          if (this.adminEconomy) out.kingdoms.economy = { version: 1, open: this.adminEconomy === 'open' };
+        }
         return out;
       }
       case 'kingdomPlot': case 'kingdomSearch': case 'kingdomRevoke': case 'kingdomReserve': case 'kingdomUnreserve':

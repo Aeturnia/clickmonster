@@ -28,6 +28,7 @@ import { huntCombatant } from './engine/hunt.js';
 import { watchLayout, setLayoutPreference, layoutStatus, LAYOUT_CHOICES } from './layout.js';
 import { logGroups, cardLine, cardListsMastery } from './log-view.js';
 import { kingdomsOpen, kingdomConfig, PLOT_WINDOW } from './data/kingdoms.js';
+import { economyOpen } from './data/kingdom-economy.js';
 import { inKingdomZone } from './engine/kingdom.js';
 import {
   freshKingdomState, windowAround, windowKey, inWindow, shiftWindow, viewPlotMap, viewKingdomPlace,
@@ -402,8 +403,12 @@ function viewNav() {
 // ---------------------------------------------------------------- desktop side column
 // What the hero bar doesn't show, kept in view on every screen: levels to spend, the active
 // quest, world events and world-boss hunts. One line when there is nothing to show.
+// The multipliers an event changes, as players see them. The Kingdom material's is left out while the
+// economy is closed (Kingdoms K-2, Q7; plan 2.9), so the banner never promises what can't happen.
+const shownMults = (e) => MULT_KEYS.filter((k) => e[k] && e[k] !== 1 && (k !== 'materials' || economyOpen()));
+const shownEvents = () => activeEvents().filter((e) => shownMults(e).length);
 function eventLine(e) {
-  const bits = MULT_KEYS.filter((k) => e[k] && e[k] !== 1).map((k) => `${MULT_LABEL[k]} x${e[k]}`).join(', ');
+  const bits = shownMults(e).map((k) => `${MULT_LABEL[k]} x${e[k]}`).join(', ');
   return `<b>${esc(e.name)}</b>: ${bits}. ${timeLeft(new Date(e.until).getTime() - Date.now())} left.`;
 }
 function viewSummary() {
@@ -412,7 +417,7 @@ function viewSummary() {
   if (n) items.push(`<li><button class="textbtn" id="sum-levels" data-a="tab" data-v="hero">${n} level${n > 1 ? 's' : ''} to spend</button></li>`);
   const q = char.quest;
   if (q) items.push(`<li><b>Quest:</b> ${esc(questTitle(q))}. ${timeLeft(q.expiresAt - Date.now())} left.</li>`);
-  for (const e of activeEvents()) items.push(`<li class="event">${eventLine(e)}</li>`);
+  for (const e of shownEvents()) items.push(`<li class="event">${eventLine(e)}</li>`);
   for (const h of (ui.hunts || []).slice(0, 3)) {
     const pct = Math.max(1, Math.round((h.hp / h.max_hp) * 100));
     items.push(`<li><b>World boss:</b> ${esc(h.name)} in ${esc(ZONES[h.zone]?.name || h.zone)}, ${pct}% health. ${timeLeft(new Date(h.ends_at).getTime() - Date.now())} left.</li>`);
@@ -533,7 +538,7 @@ function viewExplore() {
   const ann = ui.announcement && ui.announcement.id > seenAnnouncement() ? `<div class="notice announce">
       <p class="small" style="margin:0 0 4px"><b>Announcement</b></p><p class="small" style="margin:0">${esc(ui.announcement.text)}</p>
       <button class="textbtn" data-a="seenann">Dismiss</button></div>` : '';
-  const events = activeEvents().map((e) => `<div class="notice event"><p class="small" style="margin:0">${eventLine(e)}</p></div>`).join('');
+  const events = shownEvents().map((e) => `<div class="notice event"><p class="small" style="margin:0">${eventLine(e)}</p></div>`).join('');
   const inSide = layout === 'desktop'; // the side column shows the quest and events instead
   // The Kingdom Zone (K1-3, 5.1.1): no monsters, and no players list (every hero there is at the gate).
   if (inKingdoms()) return `${jail}${mute}${ann}${inSide ? '' : events}${notices}${inSide ? '' : questLine}${viewKingdomPlace({ ...kingdomCtx(), zone })}`;

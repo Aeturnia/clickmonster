@@ -16,7 +16,9 @@ import { sessionFailure } from './js/engine/session.js';
 import { stagePending, settleWaiting } from './js/engine/rewards.js';
 import { setKingdomConfig, testConfigFrom, kingdomConfig } from './js/data/kingdoms.js';
 import { reloadZones } from './js/data/zones.js';
-import { claimKingdom, releaseKingdom } from './js/engine/kingdom.js';
+import { claimKingdom, releaseKingdom, economyReady, hasKingdom } from './js/engine/kingdom.js';
+import { setEconomyConfig, testEconomyFrom, economyConfig, economyOpen, RESOURCES } from './js/data/kingdom-economy.js';
+import { settle, startConstruction, cancelConstruction, KingdomRefusal } from './js/engine/kingdom-economy.js';
 
 const admin = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -29,6 +31,9 @@ const admin = createClient(
 // stack's gateway (`kong`) as SUPABASE_URL, which production can't have; never from a request.
 // The zones are registered again under it: the import-time registry was built before it.
 setKingdomConfig(testConfigFrom(Deno.env.get('KINGDOMS_TEST'), Deno.env.get('SUPABASE_URL')));
+// Kingdoms K-2 (docs/kingdoms-k2-plan.md 2.1): the economy's own test configuration applies only with
+// KINGDOM_ECONOMY_TEST=1 as well as Kingdoms' test configuration. Shipped, it is closed.
+setEconomyConfig(testEconomyFrom(Deno.env.get('KINGDOM_ECONOMY_TEST'), Deno.env.get('KINGDOMS_TEST'), Deno.env.get('SUPABASE_URL')));
 reloadZones();
 
 const CORS = {
@@ -64,6 +69,7 @@ type Row = {
   banned_until?: string | null; jailed_until?: string | null; muted_until?: string | null; sanction_reason?: string | null;
   staging?: Staging;
   pendingLedger?: Array<[string, number]>; // written only after this row's save commits
+  pendingResources?: Map<string, number>; // `source:resource` -> amount, the same rule (plan 2.6)
   locMoved?: boolean; // ensureCharacter() moved the hero on load: the correction must be saved (K1-B04)
 };
 
@@ -195,10 +201,45 @@ function queueLedger(row: Row, source: string, amount: number) {
   if (!amount) return;
   (row.pendingLedger ||= []).push([source, amount]);
 }
+// The resource ledger (Kingdoms K-2, plan 2.6): the request's resource changes, by source, as they
+// happened (production, a material drop, a construction's cost, a refund, a release's forfeit), so a
+// request that produces 30 ore and spends 30 records both.
+function queueResources(row: Row, source: string, amounts: Record<string, number>, sign = 1) {
+  for (const r of RESOURCES) {
+    const v = Number(amounts?.[r] || 0) * sign;
+    if (!v) continue;
+    const key = `${source}:${r}`;
+    (row.pendingResources ||= new Map()).set(key, (row.pendingResources.get(key) || 0) + v);
+  }
+}
 async function flushLedger(row: Row) {
   const entries = row.pendingLedger || [];
   row.pendingLedger = [];
   for (const [source, amount] of entries) await ledger(source, amount);
+  // One call for the request's resource entries, all or nothing, after the save committed. It is
+  // sent at most once and never retried (K2-1-Q2): an answer that's lost or ambiguous may already
+  // have been recorded, and the ledger may undercount but must never count a request twice.
+  const resources = row.pendingResources;
+  row.pendingResources = undefined;
+  if (resources?.size) {
+    const p_entries = [...resources].map(([key, amount]) => {
+      const [source, resource] = key.split(':');
+      return { source, resource, amount };
+    });
+    const { error } = await admin.rpc('resource_ledger_add', { p_entries });
+    if (error) console.error('resource ledger failed', error);
+  }
+}
+
+// Settlement (scope 5.9; plan 2.5): once per request, before the action and beside applyRegen(), at
+// the request's one server time. Only while the economy is open, and only for a hero with a Kingdom.
+// A malformed Kingdom is left exactly as stored (never repaired) and its economy refused (Q3).
+// The production it settles is queued, and recorded only if this request's save commits.
+function settleKingdom(row: Row, char: any, now: number) {
+  if (!economyOpen() || !hasKingdom(char)) return;
+  const r = settle(char.kingdom, now, economyConfig());
+  if (r.malformed) { console.error('kingdom malformed', row.id, r.malformed); return; }
+  queueResources(row, 'production', r.produced);
 }
 
 // ---------------------------------------------------------------- pending rewards (hunts, gifts)
@@ -482,7 +523,7 @@ async function tryCompleteQuest(row: Row, char: any, now: number) {
 }
 
 // ---------------------------------------------------------------- actions
-const FAST_ACTIONS = new Set(['melee', 'cast', 'flee', 'fight', 'again', 'move', 'walk', 'hunt', 'kingdomClaim', 'kingdomRelease']);
+const FAST_ACTIONS = new Set(['melee', 'cast', 'flee', 'fight', 'again', 'move', 'walk', 'hunt', 'kingdomClaim', 'kingdomRelease', 'kingdomStart', 'kingdomCancel']);
 const MIN_ACTION_MS = 150;
 
 const ACTIONS: Record<string, (c: any, a: any) => unknown> = {
@@ -525,6 +566,9 @@ async function handle(userId: string, action: string, args: any) {
     if (!row) return { char: null };
     if (sanctionsOf(row).banned) return { char: row.data, sanctions: sanctionsOf(row) };
     applyRegen(row.data, now);
+    // The reply shows the settled Kingdom. It is saved only if this read saves anyway; otherwise the
+    // next save settles again from the stored clock, to the same numbers (scope 5.9).
+    settleKingdom(row, row.data, now);
     const notice = await checkQuestStillOpen(row.data, now);
     const before = JSON.stringify(row.data.notices || []);
     let changed = !!row.locMoved; // a location correction on load is saved (K1-B04)
@@ -583,6 +627,7 @@ async function handle(userId: string, action: string, args: any) {
     char.lastActionAt = now;
   }
   applyRegen(char, now);
+  settleKingdom(row, char, now);
 
   // Kingdoms K-1 (docs/kingdoms-k1-plan.md 2.2). Each commits through its own database function,
   // with the request's staged rewards (R-1), and is refused while Kingdoms are closed. They come
@@ -594,12 +639,42 @@ async function handle(userId: string, action: string, args: any) {
     return { char, sanctions: sanctionsOf(row) };
   }
   if (action === 'kingdomRelease') {
-    releaseKingdom(char, kingdomConfig());
+    // Settled above; refused during a construction. The stock given up is ledgered, once committed.
+    const { forfeited } = releaseKingdom(char, kingdomConfig());
+    if (economyOpen()) queueResources(row, 'forfeit_release', forfeited, -1);
     // The plot instance the player confirmed releasing, exactly as sent: never looked up, so a
     // stale confirmation can't release a newer Kingdom (K1-DB01). The database refuses a mismatch.
     const plotId = Number(args?.plotId);
     if (!Number.isSafeInteger(plotId) || plotId < 1) throw new GameError('Choose your Kingdom again.', 400);
     await commitRow(row, char, { fn: 'kingdom_release', plotId });
+    return { char, sanctions: sanctionsOf(row) };
+  }
+
+  // Kingdoms K-2 (plan 2.3): starting and cancelling a construction. Each names the Kingdom it was
+  // confirmed for, by its ownership instance, and is checked against the plot the hero holds now,
+  // read in this request. A release and reclaim since the confirmation is refused, and nothing is
+  // sent again. The hero's save is versioned, and claim, release and revoke all raise the version,
+  // so a plot that changes after this read fails the save instead (409).
+  if (action === 'kingdomStart' || action === 'kingdomCancel') {
+    economyReady(char);
+    const plotId = Number(args?.plotId);
+    if (!Number.isSafeInteger(plotId) || plotId < 1) throw new GameError('Choose your Kingdom again.', 400);
+    const { data: plot, error } = await admin.from('kingdom_plots').select('id')
+      .eq('character_id', row.id).eq('status', 'claimed').maybeSingle();
+    if (error) throw error;
+    if (!plot || Number(plot.id) !== plotId) {
+      throw new GameError('Your Kingdom has changed since you looked. Check it and try again.', 409, 'plot_changed');
+    }
+    if (action === 'kingdomStart') {
+      const { paid } = startConstruction(char, { building: args?.building, fromLevel: args?.fromLevel, rev: args?.rev }, now, economyConfig(), crypto.randomUUID());
+      queueLedger(row, 'kingdom', -paid.gold);
+      queueResources(row, 'construction', paid, -1);
+    } else {
+      const { refunded } = cancelConstruction(char, { constructionId: args?.constructionId }, now, economyConfig());
+      queueLedger(row, 'kingdom', refunded.gold);
+      queueResources(row, 'refund', refunded);
+    }
+    await commitRow(row, char);
     return { char, sanctions: sanctionsOf(row) };
   }
 
@@ -652,6 +727,10 @@ async function handle(userId: string, action: string, args: any) {
   if (delta) queueLedger(row, delta < 0 && (action === 'melee' || action === 'cast' || action === 'flee') ? 'death' : (LEDGER_SOURCE[action] || action), delta);
 
   const b = char.battle;
+  // The kill's material (plan 2.4): only this action's victory, since a finished fight refuses melee.
+  if ((action === 'melee' || action === 'cast') && b?.over === 'victory' && b.rewards?.material) {
+    queueResources(row, 'material_drop', { material: b.rewards.material });
+  }
   if ((action === 'melee' || action === 'cast') && b?.over === 'victory') {
     if (char.quest) await tryCompleteQuest(row, char, now);
     if (b.rewards?.relic) await announce('relic', `${char.name} found a rare ${b.rewards.relic}.`);
@@ -682,6 +761,9 @@ Deno.serve(async (req) => {
     return json(await handle(auth.user.id, String(body?.action || ''), body?.args || {}));
   } catch (err) {
     if (err instanceof GameError) return json(err.reason ? { error: err.message, reason: err.reason } : { error: err.message }, err.status);
+    // A Kingdom refusal with a reason (kingdom_changed: the state the player confirmed has changed) is
+    // a conflict the client acts on by reloading, as for plot_changed (plan 2.7).
+    if (err instanceof KingdomRefusal && err.reason) return json({ error: err.message, reason: err.reason }, 409);
     // Engine rule violations ("Not enough gold.") are plain Errors with player-safe messages.
     if (err instanceof Error && !('code' in err)) return json({ error: err.message }, 400);
     console.error(err);
