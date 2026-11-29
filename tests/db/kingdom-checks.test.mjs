@@ -11,59 +11,12 @@
 // Every fixture is written directly as the database owner and removed afterwards.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { connectLocal, query, q, CHECKS } from './local-db.mjs';
 
 const RUN = `t${Date.now()}`;
-const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 let DB_URL;
-
-// Runs one SQL statement, or a whole check file, on the local database and returns its rows. The
-// SQL goes through a file, so no shell ever sees it (npx runs through the shell on Windows).
-function query({ sql, file }) {
-  const tmp = sql === undefined ? null : path.join(os.tmpdir(), `${RUN}-kingdom-checks.sql`);
-  if (tmp) fs.writeFileSync(tmp, sql);
-  try {
-    const out = execFileSync(npx, ['--no-install', 'supabase', 'db', 'query', '--db-url', DB_URL,
-      '--output-format', 'json', '--file', tmp || file],
-      { encoding: 'utf8', shell: process.platform === 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
-    // Two shapes seen from the same CLI version: a bare array of rows (on CI), or an object with a
-    // `rows` array (on the laptop, where the CLI wraps results it prints for an AI agent).
-    const result = jsonValues(out).map((v) => (Array.isArray(v) ? { rows: v } : v)).find((o) => Array.isArray(o?.rows));
-    // An insert, update or delete prints only its command tag ("INSERT 0 5"). A query, and every
-    // check file, must print its rows.
-    const wantsRows = file !== undefined || /^\s*select\b/i.test(sql);
-    if (!result && wantsRows) throw new Error(`supabase db query printed no result rows:\n${out.slice(0, 2000)}`);
-    return result ? result.rows : [];
-  } finally { if (tmp) fs.rmSync(tmp, { force: true }); }
-}
-
-// Every top-level JSON object or array in the CLI's output, which may also hold other text, so the
-// output is scanned rather than sliced from its first bracket to its last.
-function jsonValues(text) {
-  const found = [];
-  let depth = 0, start = -1, inString = false, escaped = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (c === '\\') escaped = true;
-      else if (c === '"') inString = false;
-      continue;
-    }
-    if (c === '"' && depth > 0) inString = true;
-    else if (c === '{' || c === '[') { if (depth++ === 0) start = i; }
-    else if ((c === '}' || c === ']') && depth > 0 && --depth === 0) {
-      try { found.push(JSON.parse(text.slice(start, i + 1))); } catch { /* not JSON: skip it */ }
-    }
-  }
-  return found;
-}
-const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
-const CHECKS = path.resolve('supabase/checks');
 
 // Heroes for the I-1 fixtures, each in a state the check must (or mustn't) report.
 const heroes = {
@@ -76,12 +29,9 @@ const heroes = {
 const kingdom = (x, y) => JSON.stringify({ gold: 10, kingdom: { plot: { x, y }, claimedAt: 1 } });
 
 before(() => {
-  const out = execFileSync(npx, ['--no-install', 'supabase', 'status', '-o', 'json'], { encoding: 'utf8', shell: process.platform === 'win32' });
-  const s = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1));
   // Checked before it is kept: the cleanup hook runs only when DB_URL is set, so it can never
   // target a database that failed this check.
-  assert.match(s.DB_URL, /@127\.0\.0\.1:\d+\//, 'local database only');
-  DB_URL = s.DB_URL;
+  DB_URL = connectLocal();
 });
 
 after(() => {

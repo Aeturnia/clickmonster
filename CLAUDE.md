@@ -78,7 +78,9 @@ Read these first:
       - **Kingdoms are closed:** players see nothing, and staff see the console's read-only Kingdoms section.
     - **K-1 is complete.** #83 closes once the closing record is merged.
     - **Not authorized:** activation, balancing values (`CLAIM_MIN_LEVEL`, `CLAIM_COST`) and K-2's implementation. **Opening Kingdoms is a reviewed code change** in the site and both functions (plan section 3).
-  - **The K-2 plan** (#84: resources, buildings and production; `docs/kingdoms-k2-plan.md`) **is authorized** (2026-11-27) and at its review gate. **The implementation is not authorized:** each stage needs its own authorization.
+  - **The K-2 plan is accepted** (#84: resources, buildings and production): `docs/kingdoms-k2-plan.md`, revision 2, merged as PR #125 (`a31e9a0`, 2026-11-28), with the owner's decisions OD-1 to OD-5 ratified. `main`'s CI run 46176347600 passed.
+    - **K2-1, the database (the resource ledger), is authorized** (2026-11-28) and at its review gate. See `docs/kingdoms-k2-report.md`, section 1.
+    - **Not authorized:** K2-2 and the later stages (each needs its own authorization), any production step, activation and balancing values.
 - **#102, pending rewards delivered exactly once: fixed, deployed, accepted in independent review, and closed as completed** (2026-11-24, on the owner's authorization).
   - **The scope and reports:** `docs/pending-rewards-scope.md` and `docs/pending-rewards-report.md`.
   - **The implementation:** stage 1, PR #107; stage 2, PR #108. The rollout procedure is PR #109.
@@ -253,6 +255,12 @@ Read these first:
   - **The finder,** `kingdom_free_plot()`, is `volatile` and `security invoker`, for signed-in players.
   - **The invariant I-1:** a hero has `data.kingdom` if and only if a claimed plot is theirs. `supabase/checks/kingdom_verify.sql` must return no rows. `tests/db/kingdom-checks.test.mjs` runs the check files against fixtures, because pgTAP can't read `supabase/checks/`.
   - **`save_hero_with_rewards()` is never changed** for Kingdoms.
+- **Kingdoms, K-2, the resource ledger** (#84, K2-1; `docs/kingdoms-k2-plan.md`, 2.6; `docs/kingdoms-k2-report.md`, section 1). `20261128120000_resource_ledger.sql`, local only; not in production. Nothing calls it until K2-2.
+  - **`resource_ledger`:** daily totals by `(day, source, resource)`. The sources are `production`, `material_drop`, `construction`, `refund`, `admin_correction` and `forfeit_release`; the resources are the stock keys `ore`, `food`, `wood` and `material` (the key, whatever players call it). CHECKs on each, and on each source's sign.
+  - **Access:** RLS on, no policy. Nothing for PUBLIC, `anon` or `authenticated`; `service_role` may only read it.
+  - **`resource_ledger_add(p_entries jsonb)`:** `security definer`, `service_role` only. One request's entries together, all or nothing; anything malformed is `MRARG` and records nothing. Returns the rows changed.
+  - **Statistics only, best effort:** written after the hero's save commits, so it can undercount, never overcount. Revoke and deletion forfeits aren't recorded.
+  - **The checks:** `resource_ledger_precheck.sql`, `_verify.sql` (19 rows) and `_state.sql`, run against fixtures by `tests/db/resource-ledger-checks.test.mjs`. The check-file tests share `tests/db/local-db.mjs`.
   - **K1-2, the shared code and the functions:**
     - **The switch and values:** in `public/js/data/kingdoms.js`, closed as shipped. `kingdomsOpen()` is the one predicate.
     - **The Kingdom Zone** (`kingdoms`) is registered only while open, last, with one path in at the Overworld town cell.
@@ -382,7 +390,7 @@ Read these first:
 ```
 npm test                 # engine, entrance file checks, the first-paint tripwire, the public pages, news rules, the news page handler, the town rule, the log rules, the session rule, the pending-rewards staging rule and the Kingdom rules (110)
 npm run test:ui          # browser UI tests: Playwright + axe, against a fake backend (365)
-npm run test:db          # database (pgTAP, 222: news 42, pending rewards 40, Kingdoms 140) and API/function/recovery/session/pending-rewards/Kingdom-check/Kingdom tests (63, plus 4 opt-in: 1, and the 3 closed-state checks) on the LOCAL Supabase stack, with Mailpit
+npm run test:db          # database (pgTAP, 309: news 42, pending rewards 40, Kingdoms 140, the resource ledger 87) and API/function/recovery/session/pending-rewards/Kingdom-check/resource-ledger-check/Kingdom tests (76, plus 4 opt-in: 1, and the 3 closed-state checks) on the LOCAL Supabase stack, with Mailpit
 npx playwright install chromium   # once
 ```
 
