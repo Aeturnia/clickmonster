@@ -63,7 +63,7 @@ Read these first:
 - **Kingdoms K-0, the design scope, is accepted** (#83, #84):
   - `docs/kingdoms-scope.md`, PR #101 (`707eabc`), with amendment 1 in PR #106 (`3bd6116`);
   - the owner's decisions K-D1 to K-D20 and eight follow-ups;
-  - **K-1 and K-2 implementation are not authorized.** K-1's prerequisite, #102, is satisfied.
+  - **At K-0's acceptance, K-1 and K-2 implementation were not authorized.** Each stage has since been authorized separately: see the K-1 and K-2 lines below.
   - **The K-1 plan is accepted:** `docs/kingdoms-k1-plan.md`, revision 1, merged as PR #116 (`55e41f7`, 2026-11-25), with the four owner decisions ratified and qualifications Q1 to Q4 (recorded on #83).
   - **K1-1, the database, is accepted and merged:** PR #117 (`0b9b4ab`, 2026-11-25).
   - **K1-2, the engine and the `game` and `admin` functions, is accepted and merged:** PR #118 (`6b19337`, 2026-11-26).
@@ -255,12 +255,6 @@ Read these first:
   - **The finder,** `kingdom_free_plot()`, is `volatile` and `security invoker`, for signed-in players.
   - **The invariant I-1:** a hero has `data.kingdom` if and only if a claimed plot is theirs. `supabase/checks/kingdom_verify.sql` must return no rows. `tests/db/kingdom-checks.test.mjs` runs the check files against fixtures, because pgTAP can't read `supabase/checks/`.
   - **`save_hero_with_rewards()` is never changed** for Kingdoms.
-- **Kingdoms, K-2, the resource ledger** (#84, K2-1; `docs/kingdoms-k2-plan.md`, 2.6; `docs/kingdoms-k2-report.md`, section 1). `20261128120000_resource_ledger.sql`, local only; not in production. Nothing calls it until K2-2.
-  - **`resource_ledger`:** daily totals by `(day, source, resource)`. The sources are `production`, `material_drop`, `construction`, `refund`, `admin_correction` and `forfeit_release`; the resources are the stock keys `ore`, `food`, `wood` and `material` (the key, whatever players call it). CHECKs on each, and on each source's sign.
-  - **Access:** RLS on, no policy. Nothing for PUBLIC, `anon` or `authenticated`; `service_role` may only read it.
-  - **`resource_ledger_add(p_entries jsonb)`:** `security definer`, `service_role` only. One request's entries together, all or nothing; anything malformed is `MRARG` and records nothing. Returns the rows changed.
-  - **Statistics only, best effort:** written after the hero's save commits, so it can undercount, never overcount. Revoke and deletion forfeits aren't recorded.
-  - **The checks:** `resource_ledger_precheck.sql`, `_verify.sql` (19 rows) and `_state.sql`, run against fixtures by `tests/db/resource-ledger-checks.test.mjs`. The check-file tests share `tests/db/local-db.mjs`.
   - **K1-2, the shared code and the functions:**
     - **The switch and values:** in `public/js/data/kingdoms.js`, closed as shipped. `kingdomsOpen()` is the one predicate.
     - **The Kingdom Zone** (`kingdoms`) is registered only while open, last, with one path in at the Overworld town cell.
@@ -292,6 +286,12 @@ Read these first:
     - **Losing the capability** (a rollback, or `meta` failing) closes the section to the overview. Closed isn't lost.
     - **Reads are numbered;** the section's state is replaced at sign-in and sign-out.
     - **Tests:** `tests/ui/admin-kingdoms.test.mjs`, with `new FakeBackend({ adminKingdoms: 'v8' | 'closed' | 'open' })`. The default is open with `kingdoms`, otherwise v8.
+- **Kingdoms, K-2, the resource ledger** (#84, K2-1; `docs/kingdoms-k2-plan.md`, 2.6; `docs/kingdoms-k2-report.md`, section 1). `20261128120000_resource_ledger.sql`, local only; not in production. Nothing calls it until K2-2.
+  - **`resource_ledger`:** daily totals by `(day, source, resource)`. The sources are `production`, `material_drop`, `construction`, `refund`, `admin_correction` and `forfeit_release`; the resources are the stock keys `ore`, `food`, `wood` and `material` (the key, whatever players call it). CHECKs on each, and on each source's sign.
+  - **Access:** RLS on, no policy. Nothing for PUBLIC, `anon` or `authenticated`; `service_role` may only read it.
+  - **`resource_ledger_add(p_entries jsonb)`:** `security definer`, `service_role` only. One request's entries together, all or nothing; anything malformed is `MRARG` and records nothing. Returns the rows changed.
+  - **Statistics only, best effort:** written after the hero's save commits, so it can undercount, never overcount. Revoke and deletion forfeits aren't recorded.
+  - **The checks:** `resource_ledger_precheck.sql`, `_verify.sql` (19 rows) and `_state.sql`, run against fixtures by `tests/db/resource-ledger-checks.test.mjs`. The check-file tests share `tests/db/local-db.mjs`.
 - **Signing out and refused sessions** (`net.js`; `docs/sign-out-report.md`):
   - **`signOut()` and `endSession()`** end this device's session only (`scope: 'local'`), with a 5 s limit. If the library errs, runs out of time or leaves a session saved, they remove `clickmonster.auth` themselves (only if it is still the session being ended), keep the message in `sessionStorage` (`clickmonster.note`) and reload. `signOut()` is the player's own; `endSession()` says "Your session has ended".
   - **Other tabs** follow a removed session through a `storage` listener.

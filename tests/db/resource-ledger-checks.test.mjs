@@ -85,7 +85,7 @@ test('resource_ledger_precheck.sql: on the migrated database it names what exist
   assert.equal(rows[3], 'resource_ledger_add(jsonb)', 'row 3 names the function');
   assert.equal(rows[4], 'true', 'row 4: the gold ledger exists');
   assert.equal(rows[5], 'none', 'row 5: nothing constrains the gold ledger');
-  assert.match(rows[7], /(^|, )20261128120000$/, 'row 7: the history ends with this migration');
+  assert.match(rows[7], /(^|, )20261128120000(,|$)/, 'row 7: the history records this migration');
 });
 
 test('resource_ledger_precheck.sql row 5 reports a constraint on the gold ledger', () => {

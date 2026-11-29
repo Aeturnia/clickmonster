@@ -116,7 +116,7 @@ Plan 2.6 names the table and the function, following the gold ledger, but not th
   - **Both suites caught the interference, as they should.** Once that run had finished, nothing else was running. After a reset, run 3 passed clean.
 - **The checks, on the migrated database:**
   - `resource_ledger_verify.sql`: all 19 rows `ok`;
-  - `resource_ledger_precheck.sql`: rows 2 and 3 name the table and the function (they exist locally); row 4 `true`; row 5 `none`; row 7 ends with `20261128120000`;
+  - `resource_ledger_precheck.sql`: rows 2 and 3 name the table and the function (they exist locally); row 4 `true`; row 5 `none`; row 7 records `20261128120000`;
   - `resource_ledger_state.sql`: the table present, 0 rows, the function present, owner `postgres`, history recorded, **definition md5 `6613f79f4c0ee9d6bc1d9fc6d39b1ce9`**, measured on the LF migration (all the new files are LF).
 
 **Mutation checks** (local only, never committed). Each mutation replaced one rule in a copy of the migration. The copy was applied after the down file, through `psql` in the local database container, as one transaction. Then the ledger's pgTAP file ran, and the check-file test too for the four privilege mutations. Afterwards the down file and the original migration were applied again.
@@ -130,12 +130,12 @@ Plan 2.6 names the table and the function, following the gold ledger, but not th
 | M5: an amount written as a string accepted | 4: the string and null amounts, and the ledger unchanged after the refusals | not run |
 | M6: no safe-integer bound | 4: both bounds, and the ledger unchanged | not run |
 | M7: `authenticated` keeps execute | 2: the grants, and `authenticated`'s call refused | 7: every test before the one that grants `authenticated` execute. That test's revoke also removed the mutation's grant, so the tests after it passed |
-| M8: `service_role` keeps Supabase's default table privileges | 12: its privileges, its direct insert, update and delete, and the totals after its delete | 10: every test |
+| M8: `service_role` keeps Supabase's default table privileges | 12: its privileges, its direct insert, update and delete, and the totals after its delete | 10: every verify-based test; the state test and both precheck tests passed |
 | M9: extra keys accepted | 3: the extra key, and the ledger unchanged | not run |
 | M10: fractional amounts accepted (rounded) | 3: the fraction, and the ledger unchanged | not run |
-| M11: no fixed `search_path` | 1: the declaration | 10: every test |
+| M11: no fixed `search_path` | 1: the declaration | 10: every verify-based test; the state test and both precheck tests passed |
 | M12: the table's sign CHECK dropped | 9: the two direct inserts, the empty ledger after them, and the totals they then changed | not run |
-| M13: `anon` keeps Supabase's default table privileges | 2: its privileges, and its read refused | 10: every test |
+| M13: `anon` keeps Supabase's default table privileges | 2: its privileges, and its read refused | 10: every verify-based test; the state test and both precheck tests passed |
 
 **All 13 were caught. After the original was restored,** the pgTAP file and the check-file test passed again.
 - **The method was fixed twice on the way,** and neither fix changed a result:
