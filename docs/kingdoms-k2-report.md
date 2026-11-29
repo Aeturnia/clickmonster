@@ -439,4 +439,9 @@ Each condition K2-2's review checks (plan 3.1, section 5, and K2-1's carry-forwa
 
 ### 2.6 Deviations from the plan
 
-<!-- DEVIATIONS -->
+- **None from the plan's design.** The decisions it left open are in 2.2.
+- **Two existing assertions changed for the nested capability** (plan 2.8): `kingdoms-api.test.mjs`'s K-12 and `kingdoms-closed.test.mjs`'s `meta` check now expect `kingdoms.economy`. K-12 expects it open in CI's configuration and closed with `KINGDOM_ECONOMY_EXPECT_CLOSED=1`.
+- **One of K2-1's check-file mutations changed** (`resource-ledger-checks.test.mjs`).
+  - **What happened:** the primary key narrowed to `(day, source)` assumed an empty ledger. Once K2-2's API tests (which run first) left rows in it, the narrower key couldn't be created. The undo then failed too, and the table was left without its key. That failed four check-file tests in the first full run, and the next runs' pgTAP.
+  - **The fix:** the mutation now widens the key to `(day, source, resource, amount)`, which still lets two rows share a day, source and resource, and always builds. The undo drops only a key or CHECK that exists. **The migration and the verify file are unchanged.** K2-1's record of the narrowed key (1.7, 1.8) describes the test as it was then.
+- **CI's database job writes `KINGDOM_ECONOMY_TEST=1`** (`.github/workflows/ci.yml`), a workflow change.
