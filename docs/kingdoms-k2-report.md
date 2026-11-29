@@ -427,7 +427,45 @@ Each condition K2-2's review checks (plan 3.1, section 5, and K2-1's carry-forwa
 
 ### 2.4 Evidence (local, the owner's laptop, 2026-11-29)
 
-<!-- EVIDENCE -->
+**The suites:**
+- **`npm run test:db`, both switches open, three clean runs** after a reset. Each: pgTAP **360 of 360**; API tests **107 passed**, 7 skipped. The skips are the 4 opt-in K-1 tests, the both-off check, and the 2 economy-closed checks. The 19 economy API tests are among the 107.
+  - **A first attempt failed,** and left the local database without the resource ledger's primary key. K2-1's check-file mutation of that key assumed an empty ledger (2.6). After the fix and a reset, the three runs above were clean.
+- **The economy-closed run (C1):** the stack was started with `KINGDOMS_TEST=1` only and reset, then `KINGDOM_ECONOMY_EXPECT_CLOSED=1 npm run test:db` was run. pgTAP **360**; API tests **90 passed**, 24 skipped, 0 failed, both of its checks included.
+- **The both-closed run (C0):** the stack was started with no `.env` and reset, then `KINGDOMS_EXPECT_CLOSED=1 npm run test:db` was run. pgTAP **360**; API tests **72 passed**, 42 skipped, 0 failed. That included K-1's three Q2 checks and the new both-off check.
+  - **A first attempt was stopped** by Claude Code when the laptop ran low on memory. It was rerun on the owner's go-ahead.
+- **The engine suite,** three times: **152 of 152** (116, plus the 36 economy tests).
+- **The browser suite,** three times, with the stack stopped: **370 of 370** (365, plus the 5 K2-2 tests).
+- **axe:** 0 violations of any impact, on the world settings with the field disabled (K2-E2) and with the dormant notice (K2-E3). No other page changes.
+
+**Mutation checks** (local only, never committed). Each mutation replaced one rule, ran the tests aimed at it, and was restored.
+- **For a function,** the edge runtime's container was restarted, so it served the edit.
+- **The originals pass afterwards:** the economy's Node tests, its browser tests, and all 19 API tests.
+
+| Mutation | Caught by |
+|---|---|
+| N1: settlement doesn't split at a construction's finish | 3: the finish, the storehouse's caps, the property test |
+| N2: time at the cap is banked | 1: a stock above its cap doesn't accrue |
+| N3: a run-back clock settles (Q6) | 2: both Q6 tests |
+| N4: a cancel doesn't raise `rev` (K2-B02a) | 1: the delayed duplicate of a start |
+| N5: a start doesn't check its confirmed level | 1: the start's refusals |
+| N6: construction times not converted to milliseconds (Q1) | 3: Q1, K2-B02a, Q6 |
+| N7: the material roll draws for every hero | 2: owners' gem and relic chances, and **non-owners against the engine before K2-2.** In the first run only the owners' test caught it: the non-owner test compared two runs of the same code. The baseline from `83215b6` was added so that it does |
+| N8: a drop sets a stock above its cap down to the cap (Q5) | 1: Q5 |
+| N9: a partial K-2 state read as empty (Q3) | 1: Q3's malformed states |
+| N10: no bootstrap check (Q4) | 1: Q4 |
+| N11: a cancel at exactly the finish allowed | 1: the cancel boundary |
+| N12: release allowed during a construction | 1: release refused during a construction |
+| B1: the console's capability filter removed | 1: K2-E5. The field stays disabled, so nothing is sent: two guards |
+| B1b: both of the console's guards removed | 2: **K2-E2** (`materials` sent to `admin` v9), K2-E5 |
+| B2: the banner shows `materials` while the economy is closed | 1: K2-E1 |
+| S1: a start not checked against the ownership instance held now | KE-9 |
+| S2: actions don't settle | KE-2, KE-3 |
+| S3: a duel's target settled | KE-13 |
+| S4: the ledgers written before the save commits | KE-4 |
+| S5: a correction not settled first | KE-16 |
+| S6: a release's forfeit not ledgered | KE-10 |
+
+**The property test** ran 600 trials. It caught N1, and a mistake in its own first version: a split past the interval's end, fixed before any result was taken.
 
 ### 2.5 Not done in K2-2, and limits
 
