@@ -8,7 +8,7 @@
 
 ## 1. K2-1: the database (authorized by the owner, 2026-11-28)
 
-**Status: at its review gate, with the review's corrections** (1.7) **and the re-review's** (1.9). The owner authorized K2-1 on the verified merge of the plan ("PR 125 authorized for merge and then K2-1 is authorized pending the verified merge"). The review of `4229232` accepted the architecture and the seven decisions in 1.2, and asked for three corrections, K2-DB01 to K2-DB03. The owner authorized them, with the test-run lock the review recommended (2026-11-29).
+**Status: accepted and merged** as PR #126 (`83215b6`, 2026-11-29), after its final independent review at `3f8e6ce` with zero outstanding findings. `main`'s CI run 46304505329 passed (engine 116, browser 365, pgTAP 360, API 88 with 4 skipped). The review corrections are in 1.7 and 1.9. The owner authorized K2-1 on the verified merge of the plan ("PR 125 authorized for merge and then K2-1 is authorized pending the verified merge"). The review of `4229232` accepted the architecture and the seven decisions in 1.2, and asked for three corrections, K2-DB01 to K2-DB03. The owner authorized them, with the test-run lock the review recommended (2026-11-29).
 - **Nothing calls the new function** until K2-2.
 - **Local only:** applied to the local stack, and run in CI. No production migration and no deploy (that's K2-5).
 - **Not authorized:** K2-2 and the later stages, any production step, activation and balancing values. Kingdoms stay closed.

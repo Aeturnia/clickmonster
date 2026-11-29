@@ -12,6 +12,9 @@ import { resolveAttack } from './combat.js';
 import { monstersHere, respawnPoint, inTown, currentZone, TOWN_NO_MONSTERS } from './world.js';
 import { randInt, pick, clamp } from './util.js';
 import { mult } from './world-config.js';
+import { economyOpen, economyConfig, materialChance, materialAmount, RESOURCE_NAME } from '../data/kingdom-economy.js';
+import { readEconomy, addMaterial } from './kingdom-economy.js';
+import { hasKingdom } from './kingdom.js';
 
 export const MAX_INVENTORY = 40;
 const GEM_CHANCE = 0.05;
@@ -55,8 +58,10 @@ export function randomRelic(rng, level) {
   return pick(rng, kinds);
 }
 
-// Rolls drops in order; at most one bonus drop (gem or relic) per kill.
-function rollLoot(def, variant, fx, rng) {
+// Rolls drops in order; at most one bonus drop (gem or relic) per kill. Then, only for a Kingdom's
+// owner while the economy is open (`material` is null otherwise), the material's own roll (plan 2.4):
+// a further, independent draw, so every other hero's loot is draw for draw as before.
+function rollLoot(def, variant, fx, rng, material = null) {
   const v = variant ? VARIANTS[variant] : {};
   const boss = !!def.boss;
   let gold = randInt(rng, 2 + def.level * 3, 4 + def.level * 6) * (boss ? 5 : 1) * (v.gold || 1);
@@ -66,7 +71,20 @@ function rollLoot(def, variant, fx, rng) {
   let relic = null;
   if (rng() < (boss ? 0.1 : RELIC_CHANCE) * drop) relic = randomRelic(rng, def.level);
   else if (boss || rng() < GEM_CHANCE * drop) gem = randomGem(rng, def.level, boss ? 1 : 0);
-  return { gold, gem, relic };
+  const mat = material && rng() < material.chance ? material.amount : 0;
+  return { gold, gem, relic, material: mat };
+}
+
+// The material roll's chance and amount for this kill, or null: the economy open, the hero holding a
+// settled, well-formed Kingdom, and an ordinary kill (hunts have their own exchange, hunt.js).
+function materialRoll(char, def, variant) {
+  const econ = economyConfig();
+  if (!economyOpen(econ) || !hasKingdom(char)) return null;
+  const read = readEconomy(char.kingdom, econ.MAX_BUILDING_LEVEL);
+  if (read.malformed || read.fresh) return null;
+  const v = variant ? VARIANTS[variant] : null;
+  const effect = econ.MATERIAL_VARIANT_EFFECT === 'drop' ? (v?.drop || 1) : (v ? econ.MATERIAL_VARIANT_EFFECT : 1);
+  return { chance: materialChance(econ, def.level) * effect * mult('materials'), amount: materialAmount(econ, def.level) };
 }
 
 const playerMastery = (player, mode) => (mode === 'melee' ? player.melee.type : player.spell.element);
@@ -152,7 +170,7 @@ function victory(char, b, def, rng) {
   const fx = gemEffects(char);
   b.log.push({ kind: 'win', text: `Victory! ${theName(def, true)} has been slain!` });
   const xp = Math.round(xpReward(def.level, char.level, def.boss) * (v.xp || 1) * (1 + fx.xp / 100) * mult('xp'));
-  const loot = rollLoot(def, b.variant, fx, rng);
+  const loot = rollLoot(def, b.variant, fx, rng, materialRoll(char, def, b.variant));
   char.gold += loot.gold;
   char.kills += 1;
   b.log.push({ kind: 'reward', text: `${theName(def, true)} dropped ${loot.gold} gold.` });
@@ -160,6 +178,14 @@ function victory(char, b, def, rng) {
   if (loot.gem) {
     char.gems[loot.gem] = (char.gems[loot.gem] || 0) + 1;
     b.log.push({ kind: 'win', text: `You found a ${parseGem(loot.gem).name}!` });
+  }
+  let material = 0;
+  if (loot.material) {
+    const got = addMaterial(char.kingdom, loot.material, economyConfig());
+    material = got.added;
+    const name = RESOURCE_NAME.material;
+    if (got.added) b.log.push({ kind: 'win', text: `You gathered ${got.added} ${name}${got.full ? ': your Kingdom’s storage is now full' : ''}.` });
+    else b.log.push({ kind: 'info', text: `${name} glinted in the remains, but your Kingdom’s storage is full.` });
   }
   let relicName = null;
   if (loot.relic) {
@@ -187,6 +213,7 @@ function victory(char, b, def, rng) {
   const levels = gainXp(char, xp);
   if (levels) b.log.push({ kind: 'win', text: `You reached level ${char.level}!` });
   b.rewards = { xp, gold: loot.gold, gem: loot.gem, relic: relicName, levels, variant: b.variant || null, monsterLevel: def.level };
+  if (material) b.rewards.material = material;
   return b;
 }
 

@@ -1,7 +1,10 @@
 // Live world settings, set by admins: base multipliers plus timed events.
 // The server loads them from the database each request; the client loads them for display.
-export const MULT_KEYS = ['xp', 'gold', 'drop', 'elite', 'mastery'];
-export const MULT_LABEL = { xp: 'Experience', gold: 'Gold', drop: 'Gem and relic drops', elite: 'Elite monsters', mastery: 'Mastery gain' };
+// `materials` (Kingdoms K-2, plan 2.4) scales the Kingdom material's drop chance. A configuration
+// without it reads as 1. Where it's shown, it is guarded (Q7): the players' banner leaves it out while
+// the economy is closed, and the console offers it only when the admin function supports it.
+export const MULT_KEYS = ['xp', 'gold', 'drop', 'elite', 'mastery', 'materials'];
+export const MULT_LABEL = { xp: 'Experience', gold: 'Gold', drop: 'Gem and relic drops', elite: 'Elite monsters', mastery: 'Mastery gain', materials: 'Kingdom materials' };
 export const MULT_MAX = 10;
 
 const state = { base: {}, events: [], effective: {} };

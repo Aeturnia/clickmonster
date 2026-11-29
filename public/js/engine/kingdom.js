@@ -7,6 +7,8 @@
 // The invariant I-1: char.kingdom exists if and only if the hero holds a claimed plot, and
 // char.kingdom.plot is that plot. Only claimKingdom() and releaseKingdom() add or remove it.
 import { KINGDOM_ZONE_ID, KINGDOM_SIZE, kingdomConfig, kingdomsOpen } from '../data/kingdoms.js';
+import { economyOpen, economyConfig } from '../data/kingdom-economy.js';
+import { readEconomy, KingdomRefusal, KINGDOM_MALFORMED, ECONOMY_CLOSED } from './kingdom-economy.js';
 
 export const KINGDOMS_CLOSED = 'Kingdoms aren’t open yet.';
 export const KINGDOM_ELSEWHERE = 'Travel to the Kingdom Lands to manage your Kingdom.';
@@ -46,8 +48,25 @@ export function claimKingdom(char, x, y, now, config = kingdomConfig()) {
 }
 
 // Release the hero's Kingdom: its plot, and everything on it, are lost (K-D5). There's no refund.
+// K-2: refused while a construction is under way (scope question 11), and for a Kingdom whose economic
+// records are malformed, which are kept for staff rather than given up unmeasured. With the economy
+// open the Kingdom is settled first (by the caller), so the stock returned is what is given up.
 export function releaseKingdom(char, config = kingdomConfig()) {
   ready(char, config);
   if (!hasKingdom(char)) throw new Error('You don’t have a Kingdom.');
+  const econ = economyConfig();
+  const read = readEconomy(char.kingdom, Number.isSafeInteger(econ?.MAX_BUILDING_LEVEL) ? econ.MAX_BUILDING_LEVEL : Infinity);
+  if (read.malformed) throw new KingdomRefusal(KINGDOM_MALFORMED);
+  if (read.state.construction) throw new KingdomRefusal('You can’t give up your Kingdom while a construction is under way. Cancel it first.');
   delete char.kingdom;
+  return { forfeited: read.state.stock };
+}
+
+// Starting or cancelling a construction (plan 2.3): Kingdoms and their economy open, the hero in the
+// Kingdom Zone (K-D12), outside a fight, and holding a Kingdom.
+export function economyReady(char, config = kingdomConfig(), econ = economyConfig()) {
+  if (!kingdomsOpen(config)) throw new Error(KINGDOMS_CLOSED);
+  if (!economyOpen(econ, config)) throw new Error(ECONOMY_CLOSED);
+  ready(char, config);
+  if (!hasKingdom(char)) throw new Error('You don’t have a Kingdom.');
 }
