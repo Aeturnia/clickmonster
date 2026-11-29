@@ -273,13 +273,13 @@ The review accepted the ledger's architecture, its SQL, the security model, and 
 | M4: a repeat doesn't raise `count` | 3: the count rising to 2, **and the new count-overflow test** (the count no longer rises, so nothing overflows) | not run |
 | M5: an amount written as a string accepted | 18: the string and null amounts, and every unchanged-ledger check after them | not run |
 | M6: no safe-integer bound | 12 | not run |
-| M7: `authenticated` keeps execute | 9: the grants, the access list, its call refused, and the totals after the call it made | 11: every test before the one that grants `authenticated` execute (its undo removes the mutation's grant) |
-| M8: `service_role` keeps Supabase's default table privileges | 16: its privileges, the access list, each direct write and the ledger after it, and the totals after its delete | 21: every verify-based test |
+| M7: `authenticated` keeps execute | 9: the grants (36), the access list (38), `authenticated`'s call refused (39), the still-empty checks after the `authenticated` and `anon` calls (40, 43), and the totals after the call it made (54, 57, 60, 61) | 11: every test before the one that grants `authenticated` execute (its undo removes the mutation's grant) |
+| M8: `service_role` keeps Supabase's default table privileges | 16: its privileges (11), the access list (14), each direct write and the ledger after it (48 to 53), and the totals after its delete (54 to 58, 60 to 62) | 21: every verify-based test |
 | M9: extra keys accepted | 20 | not run |
 | M10: fractional amounts accepted (rounded) | 12 | not run |
 | M11: no fixed `search_path` | 1: the declaration | 20: every verify-based test before the function-replacement test (its undo restores the original function) |
-| M12: the table's sign CHECK dropped | 13: the direct inserts and the ledger after each, and the totals after them | not run |
-| M13: `anon` keeps Supabase's default table privileges | 3: its privileges, the access list, its read refused | 21: every verify-based test |
+| M12: the table's sign CHECK dropped | 13: the two direct inserts it no longer refuses (27, 29), the still-empty checks after them and after the refused negative count (28, 30, 32), the still-empty checks after the `authenticated` and `anon` calls (40, 43), and the totals after them (54, 55, 57, 60, 61, 62) | not run |
+| M13: `anon` keeps Supabase's default table privileges | 3: its privileges (9), the access list (14), its read refused (44) | 21: every verify-based test |
 | **M14: an aggregate overflow swallowed row by row** (a partial record) | **7: both overflow tests and their state checks** | not run |
 
 **All 14 were caught,** and the original passed again afterwards (0 failing).

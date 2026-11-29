@@ -12,7 +12,8 @@
 // A lock whose holder has exited (a run killed outright) is stale, and is taken over. Taking over checks
 // only that the process is gone, so a test process orphaned by a killed parent isn't detected; stop it
 // before the next run. A run killed between a temporary change and its undo can leave the change behind:
-// `npx supabase db reset` restores the database.
+// `npx supabase db reset` restores the database (a role is the cluster's, not the database's, so the
+// check-file test drops its probe role before creating it).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

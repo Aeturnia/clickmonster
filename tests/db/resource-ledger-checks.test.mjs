@@ -51,6 +51,8 @@ test('resource_ledger_verify.sql: every row is ok on the migrated local database
 
 // Each departure from the reviewed migration, made for a moment: the verify file must report it on
 // exactly the rows that guard it, and be all ok again once it's undone (K2-DB01, K2-DB02).
+// A role belongs to the cluster, not the database, so `db reset` doesn't remove one a killed run left:
+// the mutation drops it first.
 const ROLE = 'k2_1_probe_role';
 const TBL = 'public.resource_ledger';
 const FN = 'function public.resource_ledger_add(jsonb)';
@@ -64,7 +66,7 @@ const MUTATIONS = [
   { name: 'MAINTAIN granted to anon', apply: [`grant maintain on ${TBL} to anon`], undo: [`revoke maintain on ${TBL} from anon`], rows: [9, 11] },
   { name: 'SELECT granted to PUBLIC', apply: [`grant select on ${TBL} to public`], undo: [`revoke select on ${TBL} from public`], rows: [8, 9, 10, 11] },
   { name: 'service_role given the grant option on SELECT', apply: [`grant select on ${TBL} to service_role with grant option`], undo: [`revoke grant option for select on ${TBL} from service_role`], rows: [11, 13] },
-  { name: 'SELECT granted to a role outside the four', apply: [`create role ${ROLE} nologin`, `grant select on ${TBL} to ${ROLE}`], undo: [`revoke select on ${TBL} from ${ROLE}`, `drop role ${ROLE}`], rows: [11] },
+  { name: 'SELECT granted to a role outside the four', apply: [`drop role if exists ${ROLE}`, `create role ${ROLE} nologin`, `grant select on ${TBL} to ${ROLE}`], undo: [`revoke select on ${TBL} from ${ROLE}`, `drop role ${ROLE}`], rows: [11] },
   { name: 'EXECUTE granted to anon', apply: [`grant execute on ${FN} to anon`], undo: [`revoke execute on ${FN} from anon`], rows: [21, 24] },
   { name: 'EXECUTE granted to authenticated', apply: [`grant execute on ${FN} to authenticated`], undo: [`revoke execute on ${FN} from authenticated`], rows: [22, 24] },
   { name: 'EXECUTE granted to PUBLIC', apply: [`grant execute on ${FN} to public`], undo: [`revoke execute on ${FN} from public`], rows: [20, 21, 22, 24] },
