@@ -1,7 +1,7 @@
 // Running SQL, and the read-only check files in supabase/checks/, on the LOCAL Supabase stack only.
 // Shared by the check-file tests (kingdom-checks.test.mjs, resource-ledger-checks.test.mjs). Moved
 // from kingdom-checks.test.mjs in K2-1, unchanged except that the local URL check is a function here
-// (connectLocal()), and query() refuses to run before it.
+// (connectLocal(), which also takes the test-run lock), and query() refuses to run before it.
 //
 // pgTAP can't read supabase/checks/ (its container mounts only supabase/tests), so these tests run
 // each check file exactly as it is, through `supabase db query`.
@@ -10,13 +10,17 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { acquireDbLock } from './lock.mjs';
 
 const RUN = `t${Date.now()}`;
 const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 let DB_URL;
 
 // The local database's URL, checked before it is kept: nothing here can target any other database.
+// It also takes the test-run lock (lock.mjs), unless `npm run test:db` already holds it for this run,
+// so a test file run directly can't overlap another run.
 export function connectLocal() {
+  acquireDbLock(`node --test ${path.basename(process.argv[1] || 'a test file')}`);
   const out = execFileSync(npx, ['--no-install', 'supabase', 'status', '-o', 'json'], { encoding: 'utf8', shell: process.platform === 'win32' });
   const s = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1));
   assert.match(s.DB_URL, /@127\.0\.0\.1:\d+\//, 'local database only');

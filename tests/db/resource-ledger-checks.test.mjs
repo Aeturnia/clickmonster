@@ -3,14 +3,18 @@
 //
 // The check files in supabase/checks/ are read-only SELECTs meant for production. This file runs each
 // one exactly as it is, and asserts what it reports:
-//   - resource_ledger_verify.sql: every row ok on the migrated local database, and each guarded
-//     privilege reported when it's granted (then revoked again);
+//   - resource_ledger_verify.sql: every row ok on the migrated local database, and each departure from
+//     the reviewed migration (a privilege, a grant option, a weakened constraint that keeps its name, a
+//     column's nullability or default, a trigger, the function's text) reported on exactly its rows,
+//     then undone;
 //   - resource_ledger_state.sql: the objects, and the row count;
 //   - resource_ledger_precheck.sql: on the migrated database it names what exists, and its row 5
 //     reports a constraint on the gold ledger's source.
-// Every change is made directly as the database owner, and undone in a `finally`.
+// Every change is made directly as the database owner, and undone in a `finally`. The file holds the
+// test-run lock (tests/db/lock.mjs) while it runs.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { connectLocal, query, CHECKS } from './local-db.mjs';
 
@@ -19,47 +23,79 @@ const state = () => query({ file: path.join(CHECKS, 'resource_ledger_state.sql')
 const precheck = () => query({ file: path.join(CHECKS, 'resource_ledger_precheck.sql') });
 const notOk = (rows) => rows.filter((r) => r.ok !== true).map((r) => Number(r.n));
 
+// Row 19 compares the function's definition with the reviewed md5, measured on the LF migration. A
+// checkout with CRLF line endings applies a different text locally (as K-1's report 1.3), so there it's
+// reported, not asserted. CI checks out LF.
+const MIGRATION = fs.readFileSync(path.resolve('supabase/migrations/20261128120000_resource_ledger.sql'), 'utf8');
+const LOCAL_CRLF = MIGRATION.includes('\r');
+const MD5_ROW = 19;
+const asserted = (rows) => (LOCAL_CRLF ? rows.filter((n) => n !== MD5_ROW) : rows);
+const notOkAsserted = (rows) => asserted(notOk(rows));
+
+// The function's statement in the migration, to put back after a mutation replaces it, and the sign
+// CHECK's rule, to put back after a mutation weakens it.
+const FN_START = MIGRATION.indexOf('create or replace function public.resource_ledger_add');
+const FN_END = MIGRATION.indexOf('end $$;', FN_START) + 'end $$;'.length;
+const FN_SQL = MIGRATION.slice(FN_START, FN_END);
+const SIGN_RULE = "       or (src in ('production', 'material_drop', 'refund') and v < 0)\n";
+assert.ok(FN_START >= 0 && FN_SQL.includes(SIGN_RULE), 'the migration has the function and its sign rule');
+const SIGN_CHECK = MIGRATION.match(/constraint resource_ledger_sign check \(([\s\S]*?)\),\n  constraint resource_ledger_count/)[1];
+
 before(() => { connectLocal(); });
 
 test('resource_ledger_verify.sql: every row is ok on the migrated local database', () => {
   const rows = verify();
-  assert.equal(rows.length, 19);
-  assert.deepEqual(notOk(rows), [], `rows not ok: ${JSON.stringify(rows.filter((r) => r.ok !== true))}`);
+  assert.equal(rows.length, 26);
+  assert.deepEqual(notOkAsserted(rows), [], `rows not ok: ${JSON.stringify(rows.filter((r) => r.ok !== true))}`);
 });
 
-// Each grant the migration must not make, made for a moment: the verify file must report it, on the
-// row that guards it, and be all ok again once it's revoked.
-const GRANTS = [
-  { grant: 'grant select on public.resource_ledger to authenticated', revoke: 'revoke select on public.resource_ledger from authenticated', rows: [7] },
-  { grant: 'grant select (amount) on public.resource_ledger to anon', revoke: 'revoke select (amount) on public.resource_ledger from anon', rows: [8] },
-  { grant: 'grant insert (amount) on public.resource_ledger to service_role', revoke: 'revoke insert (amount) on public.resource_ledger from service_role', rows: [6] },
-  { grant: 'grant delete on public.resource_ledger to service_role', revoke: 'revoke delete on public.resource_ledger from service_role', rows: [6] },
-  { grant: 'grant select on public.resource_ledger to public', revoke: 'revoke select on public.resource_ledger from public', rows: [7, 8, 9] },
-  { grant: 'grant execute on function public.resource_ledger_add(jsonb) to anon', revoke: 'revoke execute on function public.resource_ledger_add(jsonb) from anon', rows: [16] },
-  { grant: 'grant execute on function public.resource_ledger_add(jsonb) to authenticated', revoke: 'revoke execute on function public.resource_ledger_add(jsonb) from authenticated', rows: [17] },
-  { grant: 'grant execute on function public.resource_ledger_add(jsonb) to public', revoke: 'revoke execute on function public.resource_ledger_add(jsonb) from public', rows: [15, 16, 17] },
+// Each departure from the reviewed migration, made for a moment: the verify file must report it on
+// exactly the rows that guard it, and be all ok again once it's undone (K2-DB01, K2-DB02).
+const ROLE = 'k2_1_probe_role';
+const TBL = 'public.resource_ledger';
+const FN = 'function public.resource_ledger_add(jsonb)';
+const MUTATIONS = [
+  // Privileges the migration doesn't grant (rows 7 to 13, and 20 to 25).
+  { name: 'SELECT granted to authenticated', apply: [`grant select on ${TBL} to authenticated`], undo: [`revoke select on ${TBL} from authenticated`], rows: [8, 11] },
+  { name: 'a column SELECT granted to anon', apply: [`grant select (amount) on ${TBL} to anon`], undo: [`revoke select (amount) on ${TBL} from anon`], rows: [9, 12] },
+  { name: 'a column INSERT granted to service_role', apply: [`grant insert (amount) on ${TBL} to service_role`], undo: [`revoke insert (amount) on ${TBL} from service_role`], rows: [7, 12] },
+  { name: 'DELETE granted to service_role', apply: [`grant delete on ${TBL} to service_role`], undo: [`revoke delete on ${TBL} from service_role`], rows: [7, 11] },
+  { name: 'MAINTAIN granted to service_role', apply: [`grant maintain on ${TBL} to service_role`], undo: [`revoke maintain on ${TBL} from service_role`], rows: [7, 11] },
+  { name: 'MAINTAIN granted to anon', apply: [`grant maintain on ${TBL} to anon`], undo: [`revoke maintain on ${TBL} from anon`], rows: [9, 11] },
+  { name: 'SELECT granted to PUBLIC', apply: [`grant select on ${TBL} to public`], undo: [`revoke select on ${TBL} from public`], rows: [8, 9, 10, 11] },
+  { name: 'service_role given the grant option on SELECT', apply: [`grant select on ${TBL} to service_role with grant option`], undo: [`revoke grant option for select on ${TBL} from service_role`], rows: [11, 13] },
+  { name: 'SELECT granted to a role outside the four', apply: [`create role ${ROLE} nologin`, `grant select on ${TBL} to ${ROLE}`], undo: [`revoke select on ${TBL} from ${ROLE}`, `drop role ${ROLE}`], rows: [11] },
+  { name: 'EXECUTE granted to anon', apply: [`grant execute on ${FN} to anon`], undo: [`revoke execute on ${FN} from anon`], rows: [21, 24] },
+  { name: 'EXECUTE granted to authenticated', apply: [`grant execute on ${FN} to authenticated`], undo: [`revoke execute on ${FN} from authenticated`], rows: [22, 24] },
+  { name: 'EXECUTE granted to PUBLIC', apply: [`grant execute on ${FN} to public`], undo: [`revoke execute on ${FN} from public`], rows: [20, 21, 22, 24] },
+  { name: 'service_role given the grant option on EXECUTE', apply: [`grant execute on ${FN} to service_role with grant option`], undo: [`revoke grant option for execute on ${FN} from service_role`], rows: [24, 25] },
+  // The schema and the function (rows 3 to 6, and 19).
+  { name: 'a policy on the table', apply: [`create policy "K2-1 probe" on ${TBL} for select to authenticated using (true)`], undo: [`drop policy if exists "K2-1 probe" on ${TBL}`], rows: [3] },
+  { name: 'the sign CHECK weakened to CHECK (true), keeping its name',
+    apply: [`alter table ${TBL} drop constraint resource_ledger_sign`, `alter table ${TBL} add constraint resource_ledger_sign check (true)`],
+    undo: [`alter table ${TBL} drop constraint resource_ledger_sign`, `alter table ${TBL} add constraint resource_ledger_sign check (${SIGN_CHECK})`], rows: [4] },
+  { name: 'the primary key on (day, source) only, keeping its name',
+    apply: [`alter table ${TBL} drop constraint resource_ledger_pkey`, `alter table ${TBL} add constraint resource_ledger_pkey primary key (day, source)`],
+    undo: [`alter table ${TBL} drop constraint resource_ledger_pkey`, `alter table ${TBL} add constraint resource_ledger_pkey primary key (day, source, resource)`], rows: [4] },
+  { name: 'amount made nullable', apply: [`alter table ${TBL} alter column amount drop not null`], undo: [`alter table ${TBL} alter column amount set not null`], rows: [5] },
+  { name: 'the default of count changed', apply: [`alter table ${TBL} alter column count set default 1`], undo: [`alter table ${TBL} alter column count set default 0`], rows: [5] },
+  { name: 'a trigger on the table',
+    apply: ['create function public.k2_1_probe_trigger() returns trigger language plpgsql as $$ begin return new; end $$',
+            `create trigger k2_1_probe before insert on ${TBL} for each row execute function public.k2_1_probe_trigger()`],
+    undo: [`drop trigger if exists k2_1_probe on ${TBL}`, 'drop function if exists public.k2_1_probe_trigger()'], rows: [6] },
+  { name: 'the function replaced without its sign rule, keeping its signature and grants', apply: [FN_SQL.replace(SIGN_RULE, () => '')], undo: [FN_SQL], rows: [19] },
 ];
-for (const g of GRANTS) {
-  test(`resource_ledger_verify.sql reports "${g.grant}" on row ${g.rows.join(', ')}`, () => {
+for (const m of MUTATIONS) {
+  test(`resource_ledger_verify.sql reports ${m.name}, on row ${m.rows.join(', ')}`, () => {
     try {
-      query({ sql: g.grant });
-      assert.deepEqual(notOk(verify()), g.rows);
+      for (const sql of m.apply) query({ sql });
+      assert.deepEqual(notOkAsserted(verify()), asserted(m.rows));
     } finally {
-      query({ sql: g.revoke });
+      for (const sql of m.undo) query({ sql });
     }
-    assert.deepEqual(notOk(verify()), [], 'all ok again once it is revoked');
+    assert.deepEqual(notOkAsserted(verify()), [], 'all ok again once it is undone');
   });
 }
-
-test('resource_ledger_verify.sql reports a policy on the table (row 3)', () => {
-  try {
-    query({ sql: 'create policy "K2-1 probe" on public.resource_ledger for select to authenticated using (true)' });
-    assert.deepEqual(notOk(verify()), [3]);
-  } finally {
-    query({ sql: 'drop policy if exists "K2-1 probe" on public.resource_ledger' });
-  }
-  assert.deepEqual(notOk(verify()), []);
-});
 
 test('resource_ledger_state.sql: the objects, and the row count', () => {
   const s0 = state();
