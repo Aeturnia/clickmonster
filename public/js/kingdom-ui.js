@@ -32,10 +32,12 @@ export function freshKingdomState() {
     // latest of its kind, so a slow, superseded read never replaces a newer one.
     plotsSeq: 0, mineSeq: 0, findSeq: 0,
     finding: false, note: null,
-    // K2-3: the server's time, as the latest reply settled it (char.kingdom.clock is the server's time
-    // of that settlement), minus the device's at the reply. Device clocks are never trusted.
-    serverOffset: null,
+    // K2-3: the server's time, as the latest fresh reply settled it (char.kingdom.clock), with the
+    // monotonic time it arrived at (performance.now()). The device's wall clock is never used, so a
+    // clock changed after sign-in changes nothing (K2-UI01).
+    serverAnchor: null,
     finishSeq: 0, finishReadFor: null, // the quiet read when a construction's finish comes (one per id)
+    finishChecks: null, // { id, n }: successful reads that found that construction still pending (K2-UI02)
   };
 }
 
@@ -170,8 +172,10 @@ function viewSelected({ char, k, cfg, esc, btn, fmt }) {
 
 // ------------------------------------------------------------ the Kingdom Zone's Explore screen
 export function viewKingdomPlace({ char, k, cfg, esc, btn, fmt, zone }) {
-  const own = char.kingdom
-    ? `<p>Your Kingdom is on plot ${char.kingdom.plot.x}, ${char.kingdom.plot.y}.</p>${btn('kmanage', null, 'Manage my Kingdom', 'primary', !k.mine)}`
+  const plot = ownPlot(char);
+  const own = char.kingdom && !plot ? MALFORMED_NOTICE
+    : char.kingdom
+    ? `<p>Your Kingdom is on plot ${plot.x}, ${plot.y}.</p>${btn('kmanage', null, 'Manage my Kingdom', 'primary', !k.mine)}`
     : `<p>Each hero may hold one plot here, as their Kingdom. Choose a free plot on the plot map to claim it.</p>
        <p class="small muted">Claiming needs level ${cfg.minLevel} and costs ${fmt(cfg.cost)} gold, paid from the gold you carry. A Kingdom can’t be moved later.</p>
        ${btn('tab', 'map', 'Open the plot map', 'primary')}`;
@@ -189,6 +193,8 @@ export function viewHeroKingdom({ char, k, cfg, esc, btn, fmt, inZone }) {
   if (!char.kingdom) {
     body = `<p class="small">You have no Kingdom yet. Each hero may claim one plot in the Kingdom Lands, reached from the Crossroads on the Overworld.</p>
       <p class="small muted">Claiming needs level ${cfg.minLevel} and costs ${fmt(cfg.cost)} gold, carried.</p>`;
+  } else if (!ownPlot(char)) {
+    body = `<p class="small">${esc(char.name)}’s Kingdom.</p>${MALFORMED_NOTICE}`;
   } else if (inZone) {
     body = `<p class="small">${esc(char.name)}’s Kingdom, on plot ${char.kingdom.plot.x}, ${char.kingdom.plot.y}.</p>${heroEconomySummary({ char, k, fmt })}${btn('kmanage', null, 'Manage my Kingdom', 'primary')}`;
   } else {
@@ -201,8 +207,21 @@ export function viewHeroKingdom({ char, k, cfg, esc, btn, fmt, inZone }) {
 // ------------------------------------------------------------ the economy (K2-3; plan 2.7)
 export const BUILDING_NAME = { mine: 'Mine', farm: 'Farm', woodcutter: 'Woodcutter', storehouse: 'Storehouse' };
 
-// The server's time now, from the offset the latest reply gave: never the device's clock alone.
-export const serverNow = (k) => (k.serverOffset == null ? null : Date.now() + k.serverOffset);
+// The server's time now: the latest fresh reply's, plus the monotonic time elapsed since it arrived.
+// Never the device's wall clock, which a player or the system can change at any time (K2-UI01).
+export function serverNow(k) {
+  const a = k.serverAnchor;
+  return a ? a.time + (performance.now() - a.at) : null;
+}
+
+// K2-UI03: the hero's plot, only if it is a plot on the map: a malformed Kingdom (missing or invalid
+// plot) is never drawn or read by guessed coordinates.
+export function ownPlot(char) {
+  const p = char?.kingdom?.plot;
+  return p && typeof p === 'object' && Number.isInteger(p.x) && Number.isInteger(p.y)
+    && p.x >= 1 && p.y >= 1 && p.x <= KINGDOM_SIZE && p.y <= KINGDOM_SIZE ? p : null;
+}
+export const MALFORMED_NOTICE = '<div class="notice bad" role="alert"><p class="small" style="margin:0">This Kingdom’s records need a staff member’s attention. Managing it waits until then.</p></div>';
 
 export function durationText(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000));
@@ -320,7 +339,13 @@ export function heroEconomySummary({ char, k, fmt }) {
 // (K1-UI02), and the hero isn't being read again (K1-UI01): the button carries that row's ownership
 // instance id, which the release names (K1-DB01). Otherwise the sheet says why, with Try again.
 export function sheetKingdom({ char, k, esc, btn, fmt }) {
-  const p = char.kingdom?.plot;
+  const p = ownPlot(char);
+  if (!p) {
+    return `<div class="panel">
+    <div class="panel-head"><h2 id="sheet-title" tabindex="-1">${esc(char.name)}’s Kingdom</h2>${btn('close', null, 'Close', 'sm ghost')}</div>
+    ${MALFORMED_NOTICE}
+  </div>`;
+  }
   const mk = p ? `${p.x},${p.y}` : null;
   const ready = !!k.mine && k.mineKey === mk && !k.mineStale && !k.hero; // k.mine is set only for the hero's own row (loadMine)
   const e = economyState(char);

@@ -34,7 +34,8 @@ async function game({ kingdom = economy(), hero = {}, open = true, econ = true, 
   const plots = kingdom ? [{ ...PLOT, status: 'claimed', character_id: 'char-player' }] : [];
   const backend = new FakeBackend({ hero: h, kingdoms: open ? { plots } : null, economy: econ });
   const ctx = await env.page({ backend, viewport, mobile });
-  if (skewMs) await ctx.page.addInitScript((off) => { const real = Date.now.bind(Date); Date.now = () => real() + off; }, skewMs);
+  // The device's wall clock, off by skewMs from the start, and changeable later through window.__skew.
+  await ctx.page.addInitScript((off) => { const real = Date.now.bind(Date); window.__skew = off; Date.now = () => real() + window.__skew; }, skewMs);
   if (open) await kingdomsOn(ctx.page);
   if (open && econ) await economyOn(ctx.page);
   await signIn(ctx.page, env.url);
@@ -384,6 +385,82 @@ test('K5-17 the plot changes hands behind the view (the plot check of the fake b
   assert.equal(sent[0].args.plotId, shown, 'naming the instance that was on screen');
   assert.equal(gameCalls(backend, 'state').length, states + 1, 'the hero read again');
   assert.equal(backend.heroes[ACCOUNTS.player.id].kingdom.construction, null, 'nothing started');
+  clean(ctx);
+  await ctx.context.close();
+});
+
+// ------------------------------------------------------------ the review corrections (report 3.6)
+test('K5-18 K2-UI01: the device’s clock changed after sign-in, either way, changes neither the countdown nor when the finish is read', async () => {
+  const c = (t) => ({ id: ID, building: 'farm', toLevel: 1, startedAt: t, finishAt: t + 120_000, paid: COST.farm[1] });
+  const ctx = await game({ kingdom: economy({ construction: c, rev: 1 }) });
+  const { page, backend } = ctx;
+  await openSheet(page);
+  const states = gameCalls(backend, 'state').length;
+  for (const skew of [3600_000, -3600_000]) {
+    await page.evaluate((v) => { window.__skew = v; }, skew);
+    await page.waitForTimeout(1500);
+    assert.match(await sheetText(page), /Farm, to level 1\. Finishes in (2m|1m 5\ds)\./, `device clock moved ${skew > 0 ? 'ahead' : 'back'} an hour`);
+  }
+  assert.equal(gameCalls(backend, 'state').length, states, 'no early finish read');
+  clean(ctx);
+  await ctx.context.close();
+  // A finish 3 seconds away, with the device's clock moved back an hour: it is still read on time.
+  const soon = (t) => ({ id: ID, building: 'farm', toLevel: 1, startedAt: t - 60_000, finishAt: t + 3000, paid: COST.farm[1] });
+  const ctx2 = await game({ kingdom: economy({ construction: soon, rev: 1 }) });
+  await openSheet(ctx2.page);
+  await ctx2.page.evaluate(() => { window.__skew = -3600_000; });
+  await ctx2.page.waitForFunction(() => /Farm level 1\s*Makes/.test(document.body.textContent.replace(/\s+/g, ' ')), null, { timeout: 10_000 });
+  clean(ctx2);
+  await ctx2.context.close();
+});
+
+test('K5-19 K2-UI02: a finish read that finds the construction still pending allows a later check, which finishes it', async () => {
+  const c = (t) => ({ id: ID, building: 'farm', toLevel: 1, startedAt: t - 60_000, finishAt: t + 2500, paid: COST.farm[1] });
+  const ctx = await game({ kingdom: economy({ construction: c, rev: 1 }) });
+  const { page, backend } = ctx;
+  await openSheet(page);
+  const states = gameCalls(backend, 'state').length;
+  // The server's finish is later than the client expects (as when its clock is behind): the first
+  // read finds the construction still under way.
+  backend.heroes[ACCOUNTS.player.id].kingdom.construction.finishAt += 4000;
+  await page.waitForFunction(() => /Farm level 1\s*Makes/.test(document.body.textContent.replace(/\s+/g, ' ')), null, { timeout: 15_000 });
+  await page.waitForTimeout(1500);
+  assert.equal(gameCalls(backend, 'state').length, states + 2, 'two reads: the early one, and the one at the real finish');
+  clean(ctx);
+  await ctx.context.close();
+});
+
+test('K5-20 K2-UI03: a Kingdom whose plot is missing or invalid: ordinary play and navigation work, the notice shows, nothing is read by its plot', async () => {
+  for (const [name, kingdom] of [['no plot', { claimedAt: 1 }], ['a plot off the map', { plot: { x: 0, y: 500 }, claimedAt: 1 }]]) {
+    for (const where of [GATE, { zone: 'overworld', x: 4, y: 4 }]) {
+      const ctx = await game({ kingdom, hero: where });
+      const { page, backend } = ctx;
+      await page.click('[data-a="tab"][data-v="hero"]');
+      await settle(page);
+      assert.match(await page.textContent('#main'), /records need a staff member’s attention/, `${name}: the Hero tab says so`);
+      assert.equal(await page.$('[data-a="kmanage"]'), null, `${name}: nothing to manage`);
+      await page.click('[data-a="tab"][data-v="map"]');
+      await settle(page);
+      await page.click('[data-a="tab"][data-v="explore"]');
+      await settle(page);
+      // The hero's own plot is read as a window of one plot (kingdomPlots(x, y, 1)): never sent here.
+      const ownReads = backend.kingdomCalls.filter((c) => c.kind === 'read' && OWN_PLOT_READ.test(c.query));
+      assert.deepEqual(ownReads, [], `${name}: no read by its plot`);
+      clean(ctx);
+      await ctx.context.close();
+    }
+  }
+});
+
+// The hero's own plot is read as a window of one plot (kingdomPlots(x, y, 1)): its x bounds are equal.
+const OWN_PLOT_READ = /(?:^|&)x=gte\.(\d+)&x=lte\.\1(?:&|$)/;
+test('K5-20b the control for K5-20: with a valid plot, the own-plot read is sent and recognised', async () => {
+  const ctx = await game({ kingdom: economy() });
+  const { page, backend } = ctx;
+  await page.click('[data-a="tab"][data-v="hero"]');
+  await settle(page);
+  const ownReads = backend.kingdomCalls.filter((c) => c.kind === 'read' && OWN_PLOT_READ.test(c.query));
+  assert.ok(ownReads.length >= 1, `the own-plot read was recognised: ${JSON.stringify(backend.kingdomCalls.map((c) => c.query)).slice(0, 300)}`);
   clean(ctx);
   await ctx.context.close();
 });

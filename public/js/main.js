@@ -33,7 +33,7 @@ import { readEconomy } from './engine/kingdom-economy.js';
 import { inKingdomZone } from './engine/kingdom.js';
 import {
   freshKingdomState, windowAround, windowKey, inWindow, shiftWindow, viewPlotMap, viewKingdomPlace,
-  viewHeroKingdom, sheetKingdom, claimQuestion, cancelQuestion, serverNow, updateCountdowns,
+  viewHeroKingdom, sheetKingdom, claimQuestion, cancelQuestion, serverNow, updateCountdowns, ownPlot,
 } from './kingdom-ui.js';
 
 // The entrance (entry.js) imports this module only once net.js has created the Supabase client.
@@ -437,7 +437,7 @@ function viewSummary() {
 function viewMinimap() {
   if (inKingdoms()) {
     return `<h2 class="side-h">The Kingdom Lands</h2>
-      <p class="mini-near">You are at the gate.${char.kingdom ? ` Your Kingdom is on plot ${char.kingdom.plot.x}, ${char.kingdom.plot.y}.` : ' Choose a plot on the plot map.'}</p>
+      <p class="mini-near">You are at the gate.${ownPlot(char) ? ` Your Kingdom is on plot ${char.kingdom.plot.x}, ${char.kingdom.plot.y}.` : char.kingdom ? ' Your Kingdom’s records need a staff member’s attention.' : ' Choose a plot on the plot map.'}</p>
       <button class="textbtn" id="mini-open" data-a="tab" data-v="map">Open the plot map</button>`;
   }
   const zone = currentZone(char);
@@ -1487,7 +1487,7 @@ function handleLocal(a, v) {
       announce(`Plots ${k.win.x} to ${k.win.x + PLOT_WINDOW - 1} across, ${k.win.y} to ${k.win.y + PLOT_WINDOW - 1} down.`);
       return true;
     }
-    case 'kmine': { const p = char?.kingdom?.plot; if (inKingdoms() && p) { dropFinder(); showPlot(p.x, p.y); } return true; }
+    case 'kmine': { const p = ownPlot(char); if (inKingdoms() && p) { dropFinder(); showPlot(p.x, p.y); } return true; }
     case 'kfind': if (inKingdoms() && !ui.kingdom.finding) findPlot(v === 'random'); return true;
     case 'kjump': {
       if (!inKingdoms()) return true;
@@ -1627,9 +1627,9 @@ async function remoteCall(a, v, el) {
     // Release is tier 1: type the name (K-D5). The plot instance is the one on screen when the
     // button was pressed, taken now, before the dialog: never replaced by a newer one (K1-DB01).
     case 'krelease': {
-      if (!inKingdoms() || !char.kingdom) return null;
+      if (!inKingdoms() || !ownPlot(char)) return null;
       const plotId = Number(v);
-      const p = char.kingdom.plot;
+      const p = ownPlot(char);
       const ok = await ask({
         title: 'Release your Kingdom?',
         points: [
@@ -1665,7 +1665,7 @@ async function remoteCall(a, v, el) {
         points: [
           `${char.name}, with all their gear, gems, gold (carried and banked) and progress, is deleted.`,
           // K-D7: deleting the hero frees their plot at once.
-          ...(char.kingdom ? [`${char.name}’s Kingdom, on plot ${char.kingdom.plot.x}, ${char.kingdom.plot.y}, is destroyed, and the plot is freed.`] : []),
+          ...(ownPlot(char) ? [`${char.name}’s Kingdom, on plot ${char.kingdom.plot.x}, ${char.kingdom.plot.y}, is destroyed, and the plot is freed.`] : char.kingdom ? [`${char.name}’s Kingdom is destroyed.`] : []),
           'This cannot be undone.',
         ],
         typeToConfirm: char.name, confirm: 'Delete forever', cancel: 'Keep my hero',
@@ -1682,7 +1682,7 @@ async function remoteCall(a, v, el) {
 // reset with the rest of the Kingdom's state (freshKingdomState()).
 function noteServerClock() {
   const clock = char?.kingdom?.clock;
-  if (economyOpen() && Number.isSafeInteger(clock)) ui.kingdom.serverOffset = clock - Date.now();
+  if (economyOpen() && Number.isSafeInteger(clock)) ui.kingdom.serverAnchor = { time: clock, at: performance.now() };
 }
 
 // When a construction's finish time comes, one quiet read of the hero: once for each construction,
@@ -1705,6 +1705,14 @@ async function readFinishedConstruction() {
     heroSeq++;
     if ('sanctions' in res) ui.sanctions = res.sanctions;
     noteServerClock();
+    // K2-UI02: the server says it is still under way (its clock hadn't reached the finish). The read
+    // was answered, so the anchor is fresh: one more check when the server's time reaches the finish,
+    // at most three in all for a construction. A failed read is still never retried (K5-15).
+    if (char?.kingdom?.construction?.id === c.id) {
+      const n = k.finishChecks?.id === c.id ? k.finishChecks.n + 1 : 1;
+      k.finishChecks = { id: c.id, n };
+      if (n < 3) k.finishReadFor = null;
+    }
     render();
   } catch { /* the next action or read shows it */ }
 }
@@ -1835,7 +1843,7 @@ const inKingdoms = () => kingdomsOpen() && !!char && inKingdomZone(char);
 function kingdomWindow() {
   const k = ui.kingdom;
   if (!k.win) {
-    const p = char.kingdom?.plot;
+    const p = ownPlot(char);
     k.win = p ? windowAround(p.x, p.y) : { x: 1, y: 1 };
   }
   return k.win;
@@ -1861,7 +1869,9 @@ function syncKingdom() {
   const k = ui.kingdom;
   const key = windowKey(kingdomWindow());
   if (ui.tab === 'map' && (k.cellsKey !== key || k.stale) && k.loadingKey !== key && k.errorKey !== key) loadPlots(key);
-  const mk = char.kingdom ? `${char.kingdom.plot.x},${char.kingdom.plot.y}` : null;
+  // K2-UI03: no plot read for a Kingdom whose plot isn't a plot on the map.
+  const own = ownPlot(char);
+  const mk = own ? `${own.x},${own.y}` : null;
   if (!mk) { k.mine = null; k.mineKey = null; k.mineStale = false; }
   else if ((k.mineKey !== mk || k.mineStale) && k.mineLoading !== mk && k.mineErrorKey !== mk) loadMine(mk);
 }
