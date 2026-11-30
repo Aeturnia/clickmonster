@@ -15,6 +15,9 @@ import { MULT_KEYS, MULT_MAX } from './js/engine/world-config.js';
 import { suggestedHuntHp } from './js/engine/hunt.js';
 import { checkNews, canDeleteNews } from './js/data/news.js';
 import { setKingdomConfig, testConfigFrom, kingdomsOpen, KINGDOM_ZONE_ID, KINGDOM_GATE, KINGDOM_SIZE } from './js/data/kingdoms.js';
+import { setEconomyConfig, testEconomyFrom, economyConfig, economyOpen, RESOURCES, BUILDINGS } from './js/data/kingdom-economy.js';
+import { settle, readEconomy, projectEconomy, ECONOMY_CLOSED, KINGDOM_MALFORMED } from './js/engine/kingdom-economy.js';
+import { hasKingdom } from './js/engine/kingdom.js';
 import { reloadZones } from './js/data/zones.js';
 
 const db = createClient(
@@ -25,6 +28,8 @@ const db = createClient(
 
 // Kingdoms K-1: the same configuration rule as the `game` function (docs/kingdoms-k1-plan.md 2.2).
 setKingdomConfig(testConfigFrom(Deno.env.get('KINGDOMS_TEST'), Deno.env.get('SUPABASE_URL')));
+// Kingdoms K-2: the economy's, as the `game` function's (docs/kingdoms-k2-plan.md 2.1).
+setEconomyConfig(testEconomyFrom(Deno.env.get('KINGDOM_ECONOMY_TEST'), Deno.env.get('KINGDOMS_TEST'), Deno.env.get('SUPABASE_URL')));
 reloadZones();
 
 const CORS = {
@@ -73,6 +78,28 @@ async function saveCharacter(row: any, char: any) {
   }).eq('id', row.id).eq('version', row.version).select('id');
   if (error) throw error;
   if (!data?.length) throw new AdminError('The player just acted. Reload and try again.', 409);
+}
+
+// Kingdoms K-2 (plan 2.5, 2.8): a Kingdom's economy as staff see it. While the economy is open, a
+// settled projection at this request's time, never saved; while it's closed, the state as stored
+// (empty for every K-1 Kingdom). A malformed Kingdom is reported as such, unchanged.
+function economyView(kingdom: any) {
+  if (!kingdom || typeof kingdom !== 'object') return null;
+  if (economyOpen()) {
+    const p = projectEconomy(kingdom, Date.now(), economyConfig());
+    return p.malformed ? { malformed: p.malformed } : { state: p.state, at: p.at, open: true };
+  }
+  const r = readEconomy(kingdom);
+  return r.malformed ? { malformed: r.malformed } : { state: r.state, at: null, open: false };
+}
+
+// The resource ledger's entries for a correction, sent once after the save commits, never retried
+// (K2-1-Q2; plan 2.6).
+async function resourceLedger(entries: Array<{ source: string; resource: string; amount: number }>) {
+  const p_entries = entries.filter((e) => e.amount);
+  if (!p_entries.length) return;
+  const { error } = await db.rpc('resource_ledger_add', { p_entries });
+  if (error) console.error('resource ledger failed', error);
 }
 
 // ---------------------------------------------------------------- stats
@@ -131,7 +158,7 @@ async function getPlayer(staff: Staff, id: string) {
     email = data?.user?.email || null;
   }
   delete row.user_id;
-  return { player: row, history, actions, email };
+  return { player: row, history, actions, email, economy: economyView(row.data?.kingdom) };
 }
 
 // Admin-only hero editor. Only known fields, validated.
@@ -191,6 +218,42 @@ async function updatePlayer(staff: Staff, id: string, patch: any) {
     c.gems[patch.addGem.key] = (c.gems[patch.addGem.key] || 0) + n;
     changes.addGem = { key: patch.addGem.key, count: n };
   }
+  // Kingdoms K-2 (scope 5.10; plan 2.5, 2.8): a Kingdom's stock and building levels, corrected. The
+  // Kingdom is settled first, at this request's time, so a corrected level applies only from now. It
+  // can't add or remove a Kingdom, move its plot or write a construction (I-1, the revoke's contract),
+  // and a building under construction keeps its level (its construction raises it from there).
+  let resourceEntries: Array<{ source: string; resource: string; amount: number }> = [];
+  if (patch.kingdom != null) {
+    if (!economyOpen()) throw new AdminError(ECONOMY_CLOSED, 409);
+    if (!hasKingdom(c)) throw new AdminError('This hero has no Kingdom.');
+    const econ = economyConfig();
+    const settled = settle(c.kingdom, Date.now(), econ);
+    if (settled.malformed) throw new AdminError(KINGDOM_MALFORMED, 409);
+    for (const r of RESOURCES) if (settled.produced[r]) resourceEntries.push({ source: 'production', resource: r, amount: settled.produced[r] });
+    const k = c.kingdom;
+    const pk = patch.kingdom;
+    const whole = (v: any, max = Number.MAX_SAFE_INTEGER) => {
+      const n = Number(v);
+      if (!Number.isSafeInteger(n) || n < 0 || n > max) throw new AdminError(`Invalid number: ${v}`);
+      return n;
+    };
+    for (const r of RESOURCES) {
+      if (pk.stock?.[r] == null) continue;
+      const v = whole(pk.stock[r]);
+      if (v === k.stock[r]) continue;
+      changes[`kingdom.stock.${r}`] = [k.stock[r], v];
+      resourceEntries.push({ source: 'admin_correction', resource: r, amount: v - k.stock[r] });
+      k.stock[r] = v;
+    }
+    for (const b of BUILDINGS) {
+      if (pk.levels?.[b] == null) continue;
+      const v = whole(pk.levels[b], econ.MAX_BUILDING_LEVEL);
+      if (v === k.levels[b]) continue;
+      if (k.construction?.building === b) throw new AdminError('That building is under construction. Its level can’t be corrected until the construction finishes or is cancelled.');
+      changes[`kingdom.levels.${b}`] = [k.levels[b], v];
+      k.levels[b] = v;
+    }
+  }
   if (patch.heal) { c.hp = maxHp(c); changes.heal = true; }
   if (patch.clearBattle) { c.battle = null; changes.clearBattle = true; }
   if (patch.clearQuest) { c.quest = null; c.questCooldownUntil = 0; changes.clearQuest = true; }
@@ -204,6 +267,7 @@ async function updatePlayer(staff: Staff, id: string, patch: any) {
   delete c.__wealthBefore;
   await saveCharacter(row, c);
   if (goldDelta) await db.rpc('ledger_add', { p_source: 'admin', p_amount: goldDelta });
+  await resourceLedger(resourceEntries);
   await log(staff, 'edit', { id: row.id, name: row.name }, changes);
   return { player: (await loadCharacter(id)) };
 }
@@ -638,7 +702,7 @@ async function kingdomPlot(x: number, y: number) {
     if (e2) throw e2;
     if (hero) { owner = { id: hero.id, name: hero.name, level: hero.level }; kingdom = hero.data?.kingdom ?? null; }
   }
-  return { plot, owner, kingdom };
+  return { plot, owner, kingdom, economy: economyView(kingdom) };
 }
 
 async function kingdomSearch(q: string) {
@@ -797,7 +861,9 @@ async function handle(staff: Staff, action: string, a: any) {
       items: Object.values(ITEMS).map((i: any) => ({ id: i.id, name: i.name, tier: i.tier, slot: i.slot })),
       // The Kingdoms capability (Q3): the console asks for Kingdom data only when this is present.
       // Older functions (admin v8) have no such key.
-      kingdoms: { version: 1, open: kingdomsOpen() },
+      // K-2 (plan 2.8): the economy's capability, inside it. admin v9 has no `economy` key, and the
+      // console then never sends an economic field, the `materials` multiplier included.
+      kingdoms: { version: 1, open: kingdomsOpen(), economy: { version: 1, open: economyOpen() } },
     };
     default: throw new AdminError('Unknown action.');
   }

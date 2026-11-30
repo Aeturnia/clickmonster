@@ -79,8 +79,9 @@ Read these first:
     - **K-1 is complete.** #83 closes once the closing record is merged.
     - **Not authorized:** activation, balancing values (`CLAIM_MIN_LEVEL`, `CLAIM_COST`) and K-2's implementation. **Opening Kingdoms is a reviewed code change** in the site and both functions (plan section 3).
   - **The K-2 plan is accepted** (#84: resources, buildings and production): `docs/kingdoms-k2-plan.md`, revision 2, merged as PR #125 (`a31e9a0`, 2026-11-28), with the owner's decisions OD-1 to OD-5 ratified. `main`'s CI run 46176347600 passed.
-    - **K2-1, the database (the resource ledger), is authorized** (2026-11-28) and at its review gate. See `docs/kingdoms-k2-report.md`, section 1. The review of `4229232` accepted the design and asked for three verification corrections, K2-DB01 to K2-DB03, which the owner authorized with a test-run lock (2026-11-29; report 1.7). The re-review of `f6fc992` resolved them and asked for one more, K2-DB04: the lock fails closed (report 1.9). Its qualifications K2-1-Q1 to Q5 carry into K2-2, K2-4 and K2-5.
-    - **Not authorized:** K2-2 and the later stages (each needs its own authorization), any production step, activation and balancing values.
+    - **K2-1, the database (the resource ledger), is accepted and merged:** PR #126 (`83215b6`, 2026-11-29), after its final review at `3f8e6ce`. `main`'s CI run 46304505329 passed. See `docs/kingdoms-k2-report.md`, section 1. The review of `4229232` accepted the design and asked for three verification corrections, K2-DB01 to K2-DB03, which the owner authorized with a test-run lock (2026-11-29; report 1.7). The re-review of `f6fc992` resolved them and asked for one more, K2-DB04: the lock fails closed (report 1.9). Its qualifications K2-1-Q1 to Q5 carry into K2-2, K2-4 and K2-5.
+    - **K2-2, the engine and the functions, is authorized** (2026-11-29) and at its review gate, with the review's corrections K2-ENG01 to K2-ENG04 (authorized 2026-11-30; report 2.7). See the report, section 2. Everything ships dormant (`KINGDOM_ECONOMY` off, every parameter unset).
+    - **Not authorized:** K2-3 and the later stages (each needs its own authorization), any production step, activation and balancing values.
 - **#102, pending rewards delivered exactly once: fixed, deployed, accepted in independent review, and closed as completed** (2026-11-24, on the owner's authorization).
   - **The scope and reports:** `docs/pending-rewards-scope.md` and `docs/pending-rewards-report.md`.
   - **The implementation:** stage 1, PR #107; stage 2, PR #108. The rollout procedure is PR #109.
@@ -292,6 +293,13 @@ Read these first:
   - **`resource_ledger_add(p_entries jsonb)`:** `security definer`, `service_role` only. One request's entries together, all or nothing; anything malformed is `MRARG` and records nothing. Returns the rows changed.
   - **Statistics only, best effort:** written after the hero's save commits, at most once (never retried after an ambiguous answer, K2-1-Q2). Nothing uncommitted or duplicated is recorded; an entry can be lost. Revoke and deletion forfeits aren't recorded.
   - **The checks:** `resource_ledger_precheck.sql`, `_verify.sql` (26 rows: the exact constraint definitions, columns, access lists and function md5; PostgreSQL 17 for `MAINTAIN`) and `_state.sql`, run against fixtures by `tests/db/resource-ledger-checks.test.mjs`. The check-file tests share `tests/db/local-db.mjs`.
+  - **K2-2, the economy, dormant** (report, section 2):
+    - **`public/js/data/kingdom-economy.js`:** `KINGDOM_ECONOMY` (off), the parameters (all `null` = unset; `'unlimited'` only where allowed), `validateEconomy()` (fail closed, with the bootstrap check) and `economyOpen()`, the one predicate (Kingdoms open, the switch on, no problem). `TEST_ECONOMY` applies only with `KINGDOM_ECONOMY_TEST=1` and Kingdoms' own test configuration.
+    - **`public/js/engine/kingdom-economy.js`:** `readEconomy()` (a K-1 Kingdom is empty; a partial or malformed K-2 state is refused, never repaired), `settle()` (scope 5.9, exact in `BigInt`, nothing `BigInt` stored), `startConstruction()`, `cancelConstruction()` (`rev` and the construction id), `addMaterial()`, `projectEconomy()`.
+    - **`game`** settles once per request beside `applyRegen()`; `kingdomStart` and `kingdomCancel` check the ownership instance held now (`plot_changed`) and the revision (`kingdom_changed`). **Every persistence path** is in the plan's 2.5: a duel's target and admin edits other than corrections never settle. **The resource ledger** is one batch per request after the commit, at most once, never retried.
+    - **`admin`:** `meta.kingdoms.economy`; the hero editor's `patch.kingdom` corrections, settled first; a settled projection on the plot record and player view.
+    - **A malformed K-2 state** refuses the economy (and release), not the hero: ordinary play preserves it.
+    - **`MULT_KEYS` has `materials`.** The players' banner leaves it out while the economy is closed; the console offers it only with `meta.kingdoms.economy`, and never sends it to `admin` v9.
   - **One database test run at a time:** `npm run test:db` runs `tests/db/run.mjs` under a lock (`tests/db/lock.mjs`); a second run is refused, naming the holder. It fails closed: created whole (a hard link), and an existing lock, even a stale or unreadable one, always refuses; a lock left by a killed run is removed by hand, after checking that no database test process remains. The check-file tests change the local database for a moment, so two runs at once interfere.
 - **Signing out and refused sessions** (`net.js`; `docs/sign-out-report.md`):
   - **`signOut()` and `endSession()`** end this device's session only (`scope: 'local'`), with a 5 s limit. If the library errs, runs out of time or leaves a session saved, they remove `clickmonster.auth` themselves (only if it is still the session being ended), keep the message in `sessionStorage` (`clickmonster.note`) and reload. `signOut()` is the player's own; `endSession()` says "Your session has ended".
@@ -389,9 +397,9 @@ Read these first:
 ## Testing
 
 ```
-npm test                 # engine, entrance file checks, the first-paint tripwire, the public pages, news rules, the news page handler, the town rule, the log rules, the session rule, the pending-rewards staging rule, the Kingdom rules and the database test lock (116)
-npm run test:ui          # browser UI tests: Playwright + axe, against a fake backend (365)
-npm run test:db          # database (pgTAP, 360: news 42, pending rewards 40, Kingdoms 140, the resource ledger 138) and API/function/recovery/session/pending-rewards/Kingdom-check/resource-ledger-check/Kingdom tests (88, plus 4 opt-in: 1, and the 3 closed-state checks), one run at a time (tests/db/run.mjs) on the LOCAL Supabase stack, with Mailpit
+npm test                 # engine, entrance file checks, the first-paint tripwire, the public pages, news rules, the news page handler, the town rule, the log rules, the session rule, the pending-rewards staging rule, the Kingdom rules, the Kingdom economy and the database test lock (156)
+npm run test:ui          # browser UI tests: Playwright + axe, against a fake backend (371)
+npm run test:db          # database (pgTAP, 360: news 42, pending rewards 40, Kingdoms 140, the resource ledger 138) and API/function/recovery/session/pending-rewards/Kingdom-check/resource-ledger-check/Kingdom/Kingdom-economy tests (111, plus 7 opt-in: 1, the 4 closed-state checks and the 2 economy-closed checks), one run at a time (tests/db/run.mjs) on the LOCAL Supabase stack, with Mailpit
 npx playwright install chromium   # once
 ```
 
@@ -431,12 +439,14 @@ npx playwright install chromium   # once
 - **The first paint** is a test (`tests/entrance-budget.test.mjs`): the document plus every stylesheet and script `index.html` loads, counted as LF. At most 48,000 bytes (MR-B2's tripwire); above 40,000 is reported.
 
 **The local Supabase stack** (landing L-3) runs in Docker Desktop. The pinned CLI is a dev dependency.
-- **The Kingdoms test configuration** (K-1, decision 9.1). The Kingdom API tests need the local functions to run with Kingdoms open on fixed test values.
-  - **Before `supabase start`,** write `supabase/functions/.env` with `KINGDOMS_TEST=1`: `printf 'KINGDOMS_TEST=1\n' > supabase/functions/.env`. CI's database job does this.
+- **The Kingdoms test configuration** (K-1, decision 9.1; K-2, plan 2.1). The Kingdom API tests need the local functions to run with Kingdoms and their economy open on fixed test values.
+  - **Before `supabase start`,** write `supabase/functions/.env` with both: `printf 'KINGDOMS_TEST=1\nKINGDOM_ECONOMY_TEST=1\n' > supabase/functions/.env`. CI's database job does this.
+  - **Three local configurations:** no file (both closed); `KINGDOMS_TEST=1` only (Kingdoms open, the economy closed); both lines (both open).
   - **The file is ignored by Git.** Never commit it.
   - **The values apply only together with the local gateway (`kong`)** as `SUPABASE_URL`, which production can't have (`public/js/data/kingdoms.js`, `testConfigFrom()`).
   - **Without the file, `tests/db/kingdoms-api.test.mjs` fails, saying so.**
   - **The closed-state check:** start the stack without the file, then run `KINGDOMS_EXPECT_CLOSED=1 npm run test:db`. This runs the opt-in `tests/db/kingdoms-closed.test.mjs` and skips the open-state tests.
+  - **The economy-closed check:** start the stack with `KINGDOMS_TEST=1` only, then run `KINGDOM_ECONOMY_EXPECT_CLOSED=1 npm run test:db`. This runs the opt-in `tests/db/kingdom-economy-closed.test.mjs` and skips the economy's open-state tests.
 - **Start it:**
   ```
   npx supabase start -x studio,imgproxy,storage-api,logflare,vector,supavisor,realtime,postgres-meta

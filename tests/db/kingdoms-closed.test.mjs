@@ -87,7 +87,7 @@ test('Q2: claim and release are refused by the game function', { skip: SKIP }, a
 
 test('Q2: the admin function reports closed, and refuses every Kingdom change and a move into the Kingdom Zone', { skip: SKIP }, async () => {
   const meta = await call('admin', 'admin', 'meta');
-  assert.deepEqual(meta.body.kingdoms, { version: 1, open: false });
+  assert.deepEqual(meta.body.kingdoms, { version: 1, open: false, economy: { version: 1, open: false } }, 'K2-2: the economy closed too');
   assert.ok(!meta.body.zones.some((z) => z.id === KINGDOM_ZONE_ID), 'the Kingdom Zone is not registered');
   for (const [action, args] of [
     ['kingdomReserve', { x: 50, y: 50, reason: 'closed check' }],
@@ -105,4 +105,17 @@ test('Q2: the admin function reports closed, and refuses every Kingdom change an
   assert.equal(read.status, 200, 'reads still work while closed');
   assert.ok(Array.isArray(read.body.plots));
   assert.equal((await heroRow('p')).zone, 'overworld', 'the hero was not moved');
+});
+
+// ------------------------------------------------------------ K2-2: the economy, with both switches off
+test('K2-2 both off: construction is refused by the game function, and a correction by the admin function', { skip: SKIP }, async () => {
+  for (const [action, args] of [['kingdomStart', { plotId: 1, building: 'mine', fromLevel: 0, rev: 0 }], ['kingdomCancel', { plotId: 1, constructionId: 'x' }]]) {
+    const res = await call('game', 'p', action, args);
+    assert.equal(res.status, 400, `${action}: ${JSON.stringify(res.body)}`);
+    assert.match(res.body.error, /Kingdoms aren’t open yet/);
+  }
+  const fix = await call('admin', 'admin', 'update', { id: users.p.charId, patch: { kingdom: { stock: { ore: 5 } } } });
+  assert.equal(fix.status, 409);
+  assert.match(fix.body.error, /economy isn’t open yet/);
+  assert.equal((await heroRow('p')).data.kingdom, undefined);
 });

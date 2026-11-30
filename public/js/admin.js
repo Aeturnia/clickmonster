@@ -405,8 +405,20 @@ function viewStaff() {
     </form>`;
 }
 
+// The Kingdom material's multiplier (K-2, Q7, OD-5) follows the admin function's economy capability:
+// unsupported (admin v9), it's shown disabled and never sent; supported, it's editable, with a notice
+// while the economy is closed. Every other multiplier is as before.
+const economyCap = () => st.kingdoms?.cap?.economy || null;
+const multSupported = (k) => k !== 'materials' || !!economyCap();
+const multShown = (k) => multSupported(k); // a read-only line lists only what the server knows
 function multInputs(prefix, values = {}, placeholder = '1') {
-  return MULT_KEYS.map((k) => field({ id: `${prefix}-${k}`, label: MULT_LABEL[k], control: input(`name="${prefix}.${k}" type="number" step="0.1" min="0" max="${MULT_MAX}" value="${values[k] ?? ''}" placeholder="${placeholder}"`) })).join('');
+  return MULT_KEYS.map((k) => {
+    const id = `${prefix}-${k}`;
+    if (k !== 'materials') return field({ id, label: MULT_LABEL[k], control: input(`name="${prefix}.${k}" type="number" step="0.1" min="0" max="${MULT_MAX}" value="${values[k] ?? ''}" placeholder="${placeholder}"`) });
+    const cap = economyCap();
+    if (!cap) return field({ id, label: MULT_LABEL[k], hint: 'The server doesn’t support this yet, so it isn’t sent.', control: input(`name="${prefix}.${k}" type="number" disabled placeholder="${placeholder}"`) });
+    return field({ id, label: MULT_LABEL[k], hint: cap.open ? null : 'It has no effect until the Kingdom economy opens.', control: input(`name="${prefix}.${k}" type="number" step="0.1" min="0" max="${MULT_MAX}" value="${values[k] ?? ''}" placeholder="${placeholder}"`) });
+  }).join('');
 }
 
 function viewWorld() {
@@ -418,7 +430,7 @@ function viewWorld() {
   return `<section class="box" aria-labelledby="ev-title"><h2 id="ev-title">Active events</h2>${dataTable({
       label: 'Active events', empty: 'No events running.',
       cols: [{ label: 'Event', lead: true }, { label: 'Bonuses' }, { label: 'Ends' }, ...(admin ? [{ label: 'Actions', act: true, sr: true }] : [])],
-      rows: events.map((e) => [`<b>${esc(e.name)}</b>`, MULT_KEYS.filter((k) => e[k] != null).map((k) => `${MULT_LABEL[k]} x${e[k]}`).join(', '), when(e.until),
+      rows: events.map((e) => [`<b>${esc(e.name)}</b>`, MULT_KEYS.filter((k) => e[k] != null && multShown(k)).map((k) => `${MULT_LABEL[k]} x${e[k]}`).join(', '), when(e.until),
         ...(admin ? [`<button class="btn sm danger" data-a="endEvent" data-v="${e.id}">End now<span class="sr-only"> ${esc(e.name)}</span></button>`] : [])]),
     })}</section>
     ${admin ? `<form id="event" class="box" novalidate><h2>Start an event</h2>
@@ -431,7 +443,7 @@ function viewWorld() {
     <form id="base" class="box" novalidate><h2>Base settings</h2>
       <p class="note">Always in effect. 1 is normal, 2 is double, 0.5 is half. Maximum ${MULT_MAX}.</p>
       <div class="form-grid">${multInputs('b', w.data.base)}</div>${formFoot('base', 'Save')}</form>`
-    : `<section class="box"><h2>Base settings</h2><p class="small">${MULT_KEYS.map((k) => `${MULT_LABEL[k]} x${w.data.base?.[k] ?? 1}`).join(', ')}</p><p class="note">Only admins can change world settings.</p></section>`}`;
+    : `<section class="box"><h2>Base settings</h2><p class="small">${MULT_KEYS.filter(multShown).map((k) => `${MULT_LABEL[k]} x${w.data.base?.[k] ?? 1}`).join(', ')}</p><p class="note">Only admins can change world settings.</p></section>`}`;
 }
 
 function viewHunts() {
@@ -779,7 +791,7 @@ function checkForm(id, form) {
     if (hrs == null || !(hrs >= 0.25)) errs['h-hours'] = 'Enter at least 0.25 hours.';
   }
   if (id === 'base' || id === 'event') {
-    for (const k of MULT_KEYS) {
+    for (const k of MULT_KEYS.filter(multSupported)) {
       const fid = `${id === 'event' ? 'm' : 'b'}-${k}`;
       const v = num(val(`#${fid}`));
       if (v != null && (!Number.isFinite(v) || v < 0 || v > MULT_MAX)) errs[fid] = `Between 0 and ${MULT_MAX}.`;
@@ -1071,7 +1083,7 @@ document.addEventListener('submit', async (e) => {
     const f = new FormData(form);
     const prefix = id === 'event' ? 'm' : 'b';
     const mults = {};
-    for (const k of MULT_KEYS) { const v = f.get(`${prefix}.${k}`); if (v !== '' && v != null) mults[k] = Number(v); }
+    for (const k of MULT_KEYS.filter(multSupported)) { const v = f.get(`${prefix}.${k}`); if (v !== '' && v != null) mults[k] = Number(v); }
     await submitting(id, async () => {
       st.world = id === 'event'
         ? await call('startEvent', { name: f.get('name'), hours: Number(f.get('hours')), mults })

@@ -463,7 +463,10 @@ test('K-11 a state read saves a location correction: away from the gate, and fro
 test('K-12 admin: meta reports the Kingdoms capability; a moderator can read but not change', { skip: SKIP }, async () => {
   const meta = await staffCall('admin', 'meta');
   assert.equal(meta.status, 200);
-  assert.deepEqual(meta.body.kingdoms, { version: 1, open: true });
+  // K2-2 nests the economy's capability inside (plan 2.8). It is open in CI's configuration, and
+  // closed in the economy-closed run (KINGDOM_ECONOMY_EXPECT_CLOSED=1, kingdom-economy-closed.test.mjs).
+  const economyOpen = process.env.KINGDOM_ECONOMY_EXPECT_CLOSED !== '1';
+  assert.deepEqual(meta.body.kingdoms, { version: 1, open: true, economy: { version: 1, open: economyOpen } });
   assert.ok(meta.body.zones.some((z) => z.id === KINGDOM_ZONE_ID), 'the Kingdom Zone is registered while open');
   const [x, y] = P(5); // hero c's plot
   const read = await staffCall('mod', 'kingdomPlot', { x, y });

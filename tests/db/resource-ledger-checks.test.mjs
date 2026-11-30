@@ -93,10 +93,13 @@ const MUTATIONS = [
   { name: 'a policy on the table', apply: [`create policy "K2-1 probe" on ${TBL} for select to authenticated using (true)`], undo: [`drop policy if exists "K2-1 probe" on ${TBL}`], rows: [3] },
   { name: 'the sign CHECK weakened to CHECK (true), keeping its name',
     apply: [`alter table ${TBL} drop constraint resource_ledger_sign`, `alter table ${TBL} add constraint resource_ledger_sign check (true)`],
-    undo: [`alter table ${TBL} drop constraint resource_ledger_sign`, `alter table ${TBL} add constraint resource_ledger_sign check (${SIGN_CHECK})`], rows: [4] },
-  { name: 'the primary key on (day, source) only, keeping its name',
-    apply: [`alter table ${TBL} drop constraint resource_ledger_pkey`, `alter table ${TBL} add constraint resource_ledger_pkey primary key (day, source)`],
-    undo: [`alter table ${TBL} drop constraint resource_ledger_pkey`, `alter table ${TBL} add constraint resource_ledger_pkey primary key (day, source, resource)`], rows: [4] },
+    undo: [`alter table ${TBL} drop constraint if exists resource_ledger_sign`, `alter table ${TBL} add constraint resource_ledger_sign check (${SIGN_CHECK})`], rows: [4] },
+  // Widened rather than narrowed (K2-2): the ledger may already hold rows (the economy's API tests run
+  // first), which a narrower key could reject. A key with an extra column still lets two rows share a
+  // day, source and resource. The undo drops only a key that exists, so it can't fail halfway.
+  { name: 'the primary key widened to (day, source, resource, amount), keeping its name',
+    apply: [`alter table ${TBL} drop constraint resource_ledger_pkey`, `alter table ${TBL} add constraint resource_ledger_pkey primary key (day, source, resource, amount)`],
+    undo: [`alter table ${TBL} drop constraint if exists resource_ledger_pkey`, `alter table ${TBL} add constraint resource_ledger_pkey primary key (day, source, resource)`], rows: [4] },
   { name: 'amount made nullable', apply: [`alter table ${TBL} alter column amount drop not null`], undo: [`alter table ${TBL} alter column amount set not null`], rows: [5] },
   { name: 'the default of count changed', apply: [`alter table ${TBL} alter column count set default 1`], undo: [`alter table ${TBL} alter column count set default 0`], rows: [5] },
   { name: 'a trigger on the table',

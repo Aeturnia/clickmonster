@@ -3,12 +3,12 @@
 **The plan is [`docs/kingdoms-k2-plan.md`](kingdoms-k2-plan.md):** revision 2, accepted and merged as PR #125 (`a31e9a0`, 2026-11-28). `main`'s CI run 46176347600 passed on that commit.
 - **The design baseline** is [`docs/kingdoms-scope.md`](kingdoms-scope.md) (K-0, with amendment 1), and K-1 as built ([`docs/kingdoms-k1-report.md`](kingdoms-k1-report.md)).
 - **The owner's decisions OD-1 to OD-5** are ratified (plan section 4).
-- **The stages:** five, each with its own authorization and review gate (plan section 3). K2-2's acceptance conditions, Q1 to Q7, are in plan 3.1.
+- **The stages:** five, each with its own authorization and review gate (plan section 3). K2-2's acceptance conditions, Q1 to Q7, are in plan 3.1, and traced in 2.3.
 - **The plan document isn't edited.** Its section 9 describes the plan at its review gate; the current status is here, on #84 and in `CLAUDE.md`.
 
 ## 1. K2-1: the database (authorized by the owner, 2026-11-28)
 
-**Status: at its review gate, with the review's corrections** (1.7) **and the re-review's** (1.9). The owner authorized K2-1 on the verified merge of the plan ("PR 125 authorized for merge and then K2-1 is authorized pending the verified merge"). The review of `4229232` accepted the architecture and the seven decisions in 1.2, and asked for three corrections, K2-DB01 to K2-DB03. The owner authorized them, with the test-run lock the review recommended (2026-11-29).
+**Status: accepted and merged** as PR #126 (`83215b6`, 2026-11-29), after its final independent review at `3f8e6ce` with zero outstanding findings. `main`'s CI run 46304505329 passed (engine 116, browser 365, pgTAP 360, API 88 with 4 skipped). The review corrections are in 1.7 and 1.9. The owner authorized K2-1 on the verified merge of the plan ("PR 125 authorized for merge and then K2-1 is authorized pending the verified merge"). The review of `4229232` accepted the architecture and the seven decisions in 1.2, and asked for three corrections, K2-DB01 to K2-DB03. The owner authorized them, with the test-run lock the review recommended (2026-11-29).
 - **Nothing calls the new function** until K2-2.
 - **Local only:** applied to the local stack, and run in CI. No production migration and no deploy (that's K2-5).
 - **Not authorized:** K2-2 and the later stages, any production step, activation and balancing values. Kingdoms stay closed.
@@ -311,3 +311,232 @@ The re-review **resolved K2-DB01 to K2-DB03,** and accepted the fail-closed fix 
   - engine **116 of 116** (the lock's tests are 6, from 4);
   - browser **365 of 365**.
 - **Not run again:** the closed-state run, the mutation checks and the rollback rehearsal. The migration, the verify file and the pgTAP file are unchanged from `f6fc992`, and their evidence is in 1.8. The check-file test changed only in how it cuts the migration's text (1.9), and it ran in every database run above.
+
+## 2. K2-2: the engine and the functions (authorized by the owner, 2026-11-29)
+
+**Status: at its review gate, with the review's corrections** (2.7). The owner authorized K2-2 on the verified merge of K2-1 ("Merge authorization granted and K2-2 is authorized to proceed pending the successful merge and CI"). `main`'s CI run 46304505329 passed on the merge, `83215b6`.
+- **Everything ships dormant.** `KINGDOM_ECONOMY` is off and every parameter unset, so the economy is closed in the browser and in both functions as shipped. No balancing value is chosen.
+- **No production step and no deploy.** Netlify publishes the site on merge (2.9 of the plan): the players' banner and the console's multiplier guard (Q7) ship with it, and both work with the deployed `game` v16 and `admin` v9.
+- **Not authorized:** K2-3 and the later stages, any production step, activation and balancing values. Kingdoms stay closed.
+
+### 2.1 What it adds
+
+**`public/js/data/kingdom-economy.js`** (new), plan 2.1:
+- **`KINGDOM_ECONOMY = false`,** and every parameter `null` (unset). `'unlimited'` is allowed only for `MATERIAL_CAP`, `STORAGE_CAP`'s entries and `MAX_BUILDING_LEVEL`, and refused for the last until K-3 gives a rule for the levels beyond the tables.
+- **`validateEconomy(params)`** returns every problem it finds: an unset or unknown parameter; a wrong type; a value out of its domain; a table of the wrong length, or with index 0 used; a cost without exactly its five keys; an unsafe number; a construction longer than 10⁹ seconds (so every finish time stays far inside the safe range). **The bootstrap check (Q4):** some producing building's first level must cost only gold and the material, and the material it needs must be obtainable (a drop chance above 0 somewhere) and keepable (within `MATERIAL_CAP`).
+- **`economyOpen()`,** the one predicate: Kingdoms open, the switch on, and no problem. The browser and both functions use it.
+- **`TEST_ECONOMY`,** explicit test values chosen so the tests can see each rule (a mine making 1 ore a second, small caps, a material that always drops). It applies only with `KINGDOM_ECONOMY_TEST=1` **and** Kingdoms' own test configuration (`KINGDOMS_TEST=1` and the local gateway).
+
+**`public/js/engine/kingdom-economy.js`** (new), plan 2.2 and 2.3:
+- **`readEconomy()`:** a K-1 Kingdom (only `plot` and `claimedAt`) reads as empty. Any economic field present means all six must be, each well formed: otherwise it's malformed, refused and never repaired (Q3).
+- **`settle(kingdom, now, params)`:** scope 5.9's six steps, exactly. A K-1 Kingdom's first settlement starts its clock and owes nothing. `now <= clock` changes nothing (Q6). A construction's finish splits the interval, applies the level and raises `rev`.
+- **Exact arithmetic (Q2):** `OUTPUT × (t1 − t0) + rem` is taken in `BigInt`, so it is exact and can't overflow, whatever the interval or the cap. Only whole safe integers are written back: nothing `BigInt` is stored. `'unlimited'` is the largest safe integer, a ceiling that behaves as a cap, so path independence holds there too.
+- **`startConstruction()`:** refused unless the building is one of the four, the `rev` and the level are what the player saw (K2-B02, K2-B02a), nothing is under way, the level is below the maximum, and the stock and carried gold suffice. It pays, records `paid`, a new random UUID, `startedAt` and `finishAt = at + BUILD_TIME × 1000` (Q1), and raises `rev`. `at` is the settled clock, never an earlier time (Q6).
+- **`cancelConstruction()`:** the construction id must be the one under way; one whose finish has come has already finished (settled first); the refund is exactly `paid`, gold to carried gold (OD-2), and a refunded stock above its cap is kept. A refund that would pass the safe range is refused. `rev` rises.
+- **`addMaterial()`:** adds up to the cap, and never reduces a stock already above it (Q5).
+- **`projectEconomy()`:** the settled state of a copy, for show.
+
+**`public/js/engine/kingdom.js`:** release is refused while a construction is under way (question 11), and for a malformed Kingdom; it returns the stock given up. `economyReady()` checks Kingdoms open, the economy open, the Kingdom Zone, no fight, and a Kingdom.
+
+**`public/js/engine/battle.js`** (plan 2.4): the material's own roll, after the gem and relic roll, which is unchanged. **Only** while the economy is open, for a hero with a settled, well-formed Kingdom, on an ordinary kill. The chance is `MATERIAL_CHANCE(level) × the variant's effect × mult('materials')`. Everyone else's loot consumes no further random number. The log says what was gathered, or that the storage is full. `rollLoot()` gains one argument (`battleAction()` passes it), the only change to an existing engine signature.
+
+**`public/js/engine/world-config.js`:** `MULT_KEYS` gains `materials` ("Kingdom materials"). A configuration without it reads as 1.
+
+**The `game` function** (plan 2.5, 2.6):
+- **Settlement** once per request, beside `applyRegen()`, at the request's one server time, only while the economy is open and for a hero with a Kingdom. A malformed Kingdom is logged and left as stored.
+- **`kingdomStart { plotId, building, fromLevel, rev }`** and **`kingdomCancel { plotId, constructionId }`.** The ownership instance is checked against the plot the hero holds now, read in the request: a different one is `plot_changed` (409), and nothing is sent again. A changed `rev`, level or construction is `kingdom_changed` (409). Both join `FAST_ACTIONS`.
+- **Release** settles first, and ledgers the settled stock as `forfeit_release`.
+- **A kill's material** is ledgered as `material_drop`.
+- **The ledgers:** a start's gold and a cancel's refund under the gold ledger's `kingdom` source; the resource entries, by source, collected as they happen. Both are written only after the hero's save commits. **The resource entries go in one `resource_ledger_add()` call, at most once, never retried** (K2-1-Q2).
+
+**The `admin` function** (plan 2.5, 2.8):
+- **`meta.kingdoms.economy = { version: 1, open }`.** `admin` v9 has no such key.
+- **The hero editor's corrections** (`patch.kingdom: { stock, levels }`): refused while the economy is closed; the Kingdom is settled first, at the request's time, so a corrected level applies only from the correction; a building under construction keeps its level; a level is at most the maximum. Ledgered as `production` and `admin_correction`, after the save.
+- **The plot record and the player view** carry `economy`: a settled projection while open, never saved; the state as stored while closed.
+- **Other edits** don't settle, so they leave the Kingdom exactly as stored.
+
+**The client (Q7),** in the same change as `MULT_KEYS`:
+- **The players' banner** leaves out the `materials` multiplier while the economy is closed, and an event with nothing else to show isn't shown.
+- **The console:** `loadCap()` reads the economy's capability. With none (`admin` v9 or v8), the `materials` field is shown disabled, saying the server doesn't support it yet, and it is never sent: disabled fields aren't in the form's data, and the multipliers sent are filtered by the capability too. With the capability, it's editable, with a notice while the economy is closed. A moderator's read-only line lists it only when the server knows it.
+
+**The fake backend** (`tests/ui/harness.mjs`): `new FakeBackend({ adminEconomy: 'closed' | 'open' })` for `meta`'s economy shape; `kingdomStart` and `kingdomCancel`, refused while the economy is closed, as the server refuses them.
+
+**CI and the local configuration:** CI's database job now writes `KINGDOM_ECONOMY_TEST=1` beside `KINGDOMS_TEST=1` (a workflow change). The local stack has three configurations: no `supabase/functions/.env` (both closed); `KINGDOMS_TEST=1` (Kingdoms open, the economy closed); both lines (both open).
+
+### 2.2 Decisions made in K2-2, for the review
+
+| Decision | Why |
+|---|---|
+| **A malformed K-2 state refuses the economy, not the hero.** Settlement leaves it exactly as stored (logged), and the economy's actions, corrections and release are refused; ordinary play goes on and preserves it | Plan 2.2 and Q3 say "refused". Refusing every request would lock the hero out of the game; repairing would guess. **A gap, stated:** such a Kingdom can't be released, corrected, or (if its construction is malformed) revoked, because K1-1's revoke raises `MRARG`. It can be removed only by a direct database repair under the owner's authorization. K1-1's functions are unchanged |
+| **`BigInt` inside settlement**, nothing `BigInt` stored | Q2's alternative to splitting intervals: exact for any interval and any cap, including `'unlimited'`, and deterministic. Results are checked safe integers before they're written |
+| **`'unlimited'` is a ceiling of `Number.MAX_SAFE_INTEGER`** | No stock may pass the safe range (Q2). The ceiling behaves as a cap, so path independence still holds |
+| **`STORAGE_CAP` covers ore, food and wood; `MATERIAL_CAP` the material** | Plan 2.1 names both. The material isn't produced, so the storehouse doesn't raise its cap |
+| **A K-1 claim still writes only `{ plot, claimedAt }`** | Plan 2.5: the Kingdom starts empty. Its fields appear at its first settlement, with the clock at that time |
+| **The `materials` multiplier's variant effect:** with `'drop'`, the variant's own drop factor; with a number, that number for any variant and 1 for a plain monster | Plan 2.1's two forms |
+| **The material log line** is written by the engine | The server needs it to award the drop. The battle's styling and the outcome card are K2-3's |
+| **Refusal codes:** `kingdom_changed` (409) for a changed `rev`, level or construction; `plot_changed` (409) for another ownership instance | Plan 2.7: the client reloads on either and sends nothing more |
+| **The three local configurations,** and `KINGDOM_ECONOMY_EXPECT_CLOSED=1` for the economy-closed run | Plan 3.1's switches row: K-1 may open without K-2 |
+| **Bounds the plan didn't fix:** `MAX_BUILDING_LEVEL` at most 1000; `BUILD_TIME` at most 10⁹ seconds (about 31 years); the material's level tables read monster levels above 100 as 100 | The first two keep the tables finite and every finish time far inside the safe range (Q1, Q2), whatever K-3 chooses within them. The tables are indexed 1 to 100 (plan 2.1); a stronger monster uses the last row |
+
+### 2.3 Traceability
+
+Each condition K2-2's review checks (plan 3.1, section 5, and K2-1's carry-forwards), and where it is shown.
+- **E** is `tests/kingdom-economy.test.mjs`, in `npm test`.
+- **KE-n** is `tests/db/kingdom-economy-api.test.mjs`, the real functions with both switches open.
+- **C0** is `tests/db/kingdoms-closed.test.mjs`, both closed.
+- **C1** is `tests/db/kingdom-economy-closed.test.mjs`, Kingdoms open with the economy closed.
+- **K2-En** is `tests/ui/kingdom-economy.test.mjs`.
+
+| Condition | Where it's shown |
+|---|---|
+| **Q1** seconds to milliseconds | E: "Q1: a start pays … in milliseconds"; KE-3 (`finishAt − startedAt = BUILD_TIME × 1000`) |
+| **Q2** safe arithmetic, `'unlimited'` included, and the revision (K2-ENG04) | E: "Q2: a huge output … exact" (a `BigInt` reference; the ceiling at the largest safe integer; the state survives JSON); the validator's unsafe output and over-long construction; "a refund that would take a total past the safe range is refused" |
+| **Q3** a K-1 Kingdom told apart from a partial or malformed K-2 state | E: "Q3: a K-1 Kingdom reads as empty"; "Q3: a partial or malformed K-2 state is refused, never repaired" (21 shapes after K2-ENG03: no settlement, no start, no release, nothing changed); "only a real K-1 Kingdom reads as empty"; KE-1 (the claim writes K-1's fields; the first save adds the rest); **KE-23** (the server-side policy on the real functions) |
+| **Q4** bootstrap, retention as well as cost | E: "Q4: the bootstrap check …" (no first building payable from nothing; one that makes nothing, K2-ENG02; the material above its cap; never dropping; gold only; an unlimited cap) |
+| **Q5** a drop never reduces a stock above its cap | E: "Q5: a material drop adds up to the cap …"; "a kill at the material's cap adds nothing" |
+| **Q6** a clock that runs back | E: "Q6: a request whose time is at or before the clock changes nothing"; "Q6: under a clock that runs back, a start and a cancel apply at the stored clock"; **KE-20** (an admin correction: applied as of the stored clock, the clock not moved back, no production recorded) |
+| **Q7** the guard and the banner ship with `MULT_KEYS` | K2-E1 (the banner, desktop and phone); K2-E2 (v9 and v8: disabled, and the `startEvent` and `setBase` bodies have no `materials` key); K2-E3 (the capability, closed: editable, its notice, sent); K2-E4 (open); K2-E5 (the moderators' line) |
+| **Switches** tested apart | C0 (both off: construction and corrections refused); C1 (Kingdoms open, the economy closed: the capability, a K-1 Kingdom never settled, no material, construction and corrections refused, release as in K-1); KE-* (both open) |
+| **5:** production depends only on server time | E: "production depends only on the server time it is given"; settlement takes the request's `now` only |
+| **5:** the cap example, 10 an hour, a cap of 100, 100 hours | E: "scope 5.9's example …" |
+| **5:** production across a construction's finish | E: "across a construction's finish …", "a storehouse raises the caps only from its finish", the property test; KE-7 |
+| **5:** path independence | E: the property test, 600 random splits, with caps, `'unlimited'` and finishes |
+| **5:** every persistence path (plan 2.5) | KE-1 and KE-2 (a non-saving read, a saving read, an action); KE-13 (a duel's target); KE-10 (release); KE-14 (delete); KE-15 (the admin projection; other edits); KE-16 (corrections) |
+| **5:** an admin level correction applies only from the correction | KE-16 |
+| **5:** a cancel at or after `finishAt` is refused | E: "a cancel at or after the finish time is refused"; KE-7 |
+| **5:** a cancel from outside the Kingdom Zone is refused | KE-8 |
+| **5:** a stale confirmation can't act on replacement state | KE-9 (a start: `plot_changed`, nothing saved); **KE-22** (a cancel). The browser half is K2-3's |
+| **5:** a doubled start starts and charges once, including two at once | E: "a doubled start starts once and charges once"; KE-5 |
+| **5:** a doubled cancel refunds once, exactly what was paid | E; KE-6 |
+| **5:** a delayed duplicate of a start after its cancel is refused | E: "K2-B02a: …"; KE-6 |
+| **5:** a cancel racing a revoke refunds once | KE-12, three rounds |
+| **5:** a revoke during a construction refunds exactly its gold (a real `kingdomStart`) | KE-11 |
+| **5:** a refund above the cap is kept, and accrual pauses | E: "a stock above its cap … is kept, and doesn't accrue until it's below" |
+| **5:** a construction finishes at its server time, once | E: "across a construction's finish" (`rev` rises once); KE-7 (a finish that passed while signed out) |
+| **5:** hunts give no materials; a variant raises the chance | E: "hunts give no materials" (after asserting the hunt's exchanges ran); "a variant raises the material chance …" |
+| **5:** non-owners' loot unchanged, draw for draw | E: "non-owners' fights match the engine before K2-2 draw for draw" (counts and loot recorded from `83215b6`); "non-owners' loot is draw for draw the same with the economy closed and open" |
+| **5:** owners' gem and relic chances unchanged | E: "owners' gem and relic chances are unchanged …" |
+| **5:** a failed or refused save writes no resource or `kingdom` gold entry | KE-4 |
+| **5:** successful saves write the correct source totals | KE-3 (production and construction in one request); KE-2, KE-6, KE-10, KE-16, KE-17 |
+| **5:** building costs and refunds under the gold ledger's `kingdom` | KE-3, KE-5, KE-6 |
+| **5:** account isolation | K2-3's (there's no economy view in K2-2) |
+| **5:** `KINGDOM_ECONOMY` off: no drops, production or construction | E (the closed runs of the loot tests; `economyReady`); C0; C1 |
+| **5:** a malformed or incomplete configuration keeps it closed | E: "… each kind of fault" (21 kinds) |
+| **5:** the admin capability: unsupported, supported but closed, open | K2-E2 to K2-E5; KE setup (`meta`); C1; C0 |
+| **K2-1-Q1** concurrent aggregates, opposite orders, exact totals and counts; a failed commit recording nothing | KE-18 (20 batches at once, alternating orders, exact; two heroes' requests at once, no lost increment); KE-4 |
+| **K2-1-Q2** at most once, never retried | `flushLedger()`: one call, no retry; KE-19 (the ledger function made to fail: the action stands, the entry is lost, nothing writes it later) |
+
+### 2.4 Evidence (local, the owner's laptop, 2026-11-29)
+
+**The suites:**
+- **`npm run test:db`, both switches open, three clean runs** after a reset. Each: pgTAP **360 of 360**; API tests **107 passed**, 7 skipped. The skips are the 4 opt-in K-1 tests, the both-off check, and the 2 economy-closed checks. The 19 economy API tests are among the 107.
+  - **A first attempt failed,** and left the local database without the resource ledger's primary key. K2-1's check-file mutation of that key assumed an empty ledger (2.6). After the fix and a reset, the three runs above were clean.
+- **The economy-closed run (C1):** the stack was started with `KINGDOMS_TEST=1` only and reset, then `KINGDOM_ECONOMY_EXPECT_CLOSED=1 npm run test:db` was run. pgTAP **360**; API tests **90 passed**, 24 skipped, 0 failed, both of its checks included.
+- **The both-closed run (C0):** the stack was started with no `.env` and reset, then `KINGDOMS_EXPECT_CLOSED=1 npm run test:db` was run. pgTAP **360**; API tests **72 passed**, 42 skipped, 0 failed. That included K-1's three Q2 checks and the new both-off check.
+  - **A first attempt was stopped** by Claude Code when the laptop ran low on memory. It was rerun on the owner's go-ahead.
+- **The engine suite,** three times: **152 of 152** (116, plus the 36 economy tests).
+- **The browser suite,** three times, with the stack stopped: **370 of 370** (365, plus the 5 K2-2 tests).
+- **Screens and axe, before and after:** the console's World settings, full page, at 320, 390, 768, 1024 and 1440, from `83215b6` and from this branch, with the deployed `admin` v9's `meta` (no economy capability: what ships). **axe: 0 violations of any impact, at every width, before and after;** no horizontal scroll.
+  - **After:** "Kingdom materials" in both forms, disabled, with "The server doesn't support this yet, so it isn't sent." Kept with the local evidence (`Documents/monstra-regna-evidence/k2-2-2026-11-29/`, `before/` and `after/`).
+  - **Also with axe:** K2-E2 (the field disabled) and K2-E3 (the dormant notice).
+  - **The players' banner** only leaves things out: an event without `materials` is drawn exactly as before, so it has no new screen.
+
+**Mutation checks** (local only, never committed). Each mutation replaced one rule, ran the tests aimed at it, and was restored.
+- **For a function,** the edge runtime's container was restarted, so it served the edit.
+- **The originals pass afterwards:** the economy's Node tests, its browser tests, and all 19 API tests.
+
+| Mutation | Caught by |
+|---|---|
+| N1: settlement doesn't split at a construction's finish | 3: the finish, the storehouse's caps, the property test |
+| N2: time at the cap is banked | 1: a stock above its cap doesn't accrue |
+| N3: a run-back clock settles (Q6) | 2: both Q6 tests |
+| N4: a cancel doesn't raise `rev` (K2-B02a) | 1: the delayed duplicate of a start |
+| N5: a start doesn't check its confirmed level | 1: the start's refusals |
+| N6: construction times not converted to milliseconds (Q1) | 3: Q1, K2-B02a, Q6 |
+| N7: the material roll draws for every hero | 2: owners' gem and relic chances, and **non-owners against the engine before K2-2.** In the first run only the owners' test caught it: the non-owner test compared two runs of the same code. The baseline from `83215b6` was added so that it does |
+| N8: a drop sets a stock above its cap down to the cap (Q5) | 1: Q5 |
+| N9: a partial K-2 state read as empty (Q3) | 1: Q3's malformed states |
+| N10: no bootstrap check (Q4) | 1: Q4 |
+| N11: a cancel at exactly the finish allowed | 1: the cancel boundary |
+| N12: release allowed during a construction | 1: release refused during a construction |
+| B1: the console's capability filter removed | 1: K2-E5. The field stays disabled, so nothing is sent: two guards |
+| B1b: both of the console's guards removed | 2: **K2-E2** (`materials` sent to `admin` v9), K2-E5 |
+| B2: the banner shows `materials` while the economy is closed | 1: K2-E1 |
+| S1: a start not checked against the ownership instance held now | KE-9 |
+| S2: actions don't settle | KE-2, KE-3 |
+| S3: a duel's target settled | KE-13 |
+| S4: the ledgers written before the save commits | KE-4 |
+| S5: a correction not settled first | KE-16 |
+| S6: a release's forfeit not ledgered | KE-10 |
+
+**Added after the runs above** (the advisor's last check before the PR):
+- **KE-20**, Q6's admin-correction case. The three clean runs predate it; CI runs it (below).
+- **The hunt test** now asserts its exchanges ran before it checks the stock.
+
+- **KE-20's local run didn't finish.** A database run with it was stopped when the laptop ran out of memory: later test files couldn't start at all (`0xC0000142`), and the economy file failed from KE-12 on as memory ran out. The result isn't evidence either way. **On the owner's decision (2026-11-29), KE-20 is shown by CI's database job,** on its own runner, not locally. The run's numbers are in the PR's CI.
+
+**The property test** ran 600 trials. It caught N1, and a mistake in its own first version: a split past the interval's end, fixed before any result was taken.
+
+### 2.5 Not done in K2-2, and limits
+
+- **No player interface or console view of the economy:** K2-3 and K2-4. So account isolation in the management view (plan section 5) and the console's economic fields are theirs.
+- **No production step.** The dormant rollout is K2-5.
+- **Reopening the economy after it ran and was closed** would credit the closed interval: settlement resumes from the old `clock`. Not designed for, and stated here for the review.
+- **Monster levels above 100** read the tables' level-100 entry.
+- **The material roll's statistics** (the realistic bootstrap path) are #86 and K-3.
+
+### 2.6 Deviations from the plan
+
+- **The product check (plan 2.1) is replaced.** The plan has the validator check the largest output times a bounded interval, and K2-2's tests state that bound. Instead, settlement takes `OUTPUT × (t1 − t0) + rem` in `BigInt`, exact for any interval, and the validator only bounds each output to a safe integer. Only whole safe integers are stored, and `'unlimited'` is a ceiling at the largest safe integer (2.2). Q2's tests show the exactness against a `BigInt` reference, and the ceiling.
+- **Otherwise none from the plan's design.** The decisions it left open, and three bounds it didn't fix, are in 2.2.
+- **Two existing assertions changed for the nested capability** (plan 2.8): `kingdoms-api.test.mjs`'s K-12 and `kingdoms-closed.test.mjs`'s `meta` check now expect `kingdoms.economy`. K-12 expects it open in CI's configuration and closed with `KINGDOM_ECONOMY_EXPECT_CLOSED=1`.
+- **One of K2-1's check-file mutations changed** (`resource-ledger-checks.test.mjs`).
+  - **What happened:** the primary key narrowed to `(day, source)` assumed an empty ledger. Once K2-2's API tests (which run first) left rows in it, the narrower key couldn't be created. The undo then failed too, and the table was left without its key. That failed four check-file tests in the first full run, and the next runs' pgTAP.
+  - **The fix:** the mutation now widens the key to `(day, source, resource, amount)`, which still lets two rows share a day, source and resource, and always builds. The undo drops only a key or CHECK that exists. **The migration and the verify file are unchanged.** K2-1's record of the narrowed key (1.7, 1.8) describes the test as it was then.
+- **CI's database job writes `KINGDOM_ECONOMY_TEST=1`** (`.github/workflows/ci.yml`), a workflow change.
+
+### 2.7 Review corrections (the review of `1aa186e`, 2026-11-30)
+
+The review accepted the economy's architecture, the settlement model, the persistence boundary, the construction identities and the ledger's integration. It accepted every decision in 2.2: the technical bounds as provisional implementation constraints, not balancing decisions. It also accepted `BigInt` as an improvement on the plan, and the change to K2-1's key mutation, and verified KE-20 in CI.
+
+**It asked for four corrections, and a missing test.** The owner authorized them all (2026-11-30). For K2-ENG01, the other multipliers keep reading 0 as 1, as they always have.
+
+| Finding | What changed | Its evidence |
+|---|---|---|
+| **K2-ENG01:** a `materials` multiplier of 0 read as 1 (`Number(v) \|\| 1`), while the admin function accepts 0 | **`world-config.js`:** `materials` reads 0 as 0, in the base settings and in events. A missing, empty or unreadable value is still 1. **The other multipliers are unchanged:** 0 still reads as 1, which changing would alter existing gameplay (tracked separately, not authorized). **The banner:** with the economy open, a `materials` of 0 is shown ("Kingdom materials x0"); the others' 0 is still not shown, because it changes nothing | **E:** "a materials multiplier of 0 means 0 …" (base, event, combinations, missing values, and the other five still reading 0 as 1); "with the materials multiplier at 0, an owner's kill drops no material" (base and event). **K2-E6:** the banner, both open, through the new `economyOn()` harness helper. **KE-21:** 0 set through the console's `setBase`; an owner's kill on the real functions drops nothing (the setting is restored after) |
+| **K2-ENG02:** the bootstrap check accepted an affordable first producer that makes nothing | The first producer must also have a level-1 output above 0. Full reachability remains #86's and K-3's | **E (Q4):** every first producer making nothing; and the only affordable one making nothing. Both refused |
+| **K2-ENG03:** the malformed-state check missed states the lifecycle never stores | **Malformed now also:** a construction started after the settled clock; one due at or before the settled clock and still pending; one of no duration; any ownership structure other than K-1's (`{ plot: { x, y } on the map, claimedAt }`, plus the economic fields), arrays and unknown fields included. **Settlement no longer completes an overdue construction**: it is refused, never finished or rewritten. A start whose time is past the settled clock is a programming error, refused before anything is written (the server always settles first) | **E (Q3):** 21 malformed shapes, each refused by settlement, start and release, and unchanged; "only a real K-1 Kingdom reads as empty" (7 shapes). **KE-23**, the whole server-side policy on the real functions: a Kingdom with an overdue construction is kept exactly as stored through an action, a read and a fight won (with no material); start, cancel and release are refused; the correction is refused; staff see `malformed: construction`; the ledger records nothing |
+| **K2-ENG04:** `rev += 1` could pass the safe range from a valid state | **A start needs room for two:** its own revision and its finish's (`rev ≤ MAX_SAFE_INTEGER − 2`). Otherwise it's refused, before anything is charged. A construction pending at the last revision is malformed, so a finish never overflows. A cancel then always has room | **E:** "the revision never passes the safe range": at `MAX` and `MAX − 1`, the start is refused and nothing is charged or changed; at `MAX − 2`, start then finish, or start then cancel, end exactly at `MAX`. **E (Q3):** a construction pending at `MAX` is malformed |
+| **The stale cancel** (plan section 5's criterion, beside KE-9's start) | A test | **KE-22:** a cancel confirmed on the old plot, after a release, a reclaim and a new construction, is `plot_changed`. A cancel naming the old construction on the new plot is `kingdom_changed`. Nothing saved; the new construction untouched |
+
+**Mutation checks for the corrections** (local; each correction undone, the tests aimed at it run, then restored; the originals pass):
+
+| Undone | Caught by |
+|---|---|
+| R1: `materials` reads 0 as 1 again | 2: both ENG01 engine tests |
+| R2: the banner hides a `materials` 0 again | K2-E6 |
+| R3: a first producer may make nothing | Q4 |
+| R4: no check against the settled clock | Q3 |
+| R5: a construction of no duration allowed | **Not separately caught, and can't be:** the clock checks already imply it (it must start at or before the settled clock and finish after it). The check is kept as a stated redundancy |
+| R6: any object reads as a K-1 Kingdom | "only a real K-1 Kingdom …", and Q3 |
+| R7: a start without room for the revision | ENG04 |
+| R8: a construction at the last revision well formed | Q3 |
+
+**Carried forward** (not K2-2 blockers):
+
+| | Due | What it requires |
+|---|---|---|
+| **A reviewed exceptional-repair procedure** for malformed Kingdoms | Before activation | How staff keep I-1, determine a legitimate refund, keep evidence, and make a version-conscious repair under explicit authorization. No unrestricted repair bypass, and no automatic repair |
+| **K2-2-Q1: refund headroom** | K-3 and K2-4 | A cancel whose full refund would pass the safe range is refused (tested). K-3 chooses costs and caps with headroom for refunds; K2-4 considers corrections made while a refund is owed. A full refund is never reinterpreted as a partial one without the owner's authorization |
+| **K2-2-Q2: closing and reopening an activated economy** | Before activation | The switch is a release gate. Reopening after a closure would credit the closed interval (2.5). Before activation, decide whether it is also an operational pause, and what reopening means |
+| **K2-2-Q3: the validation cache** | When configuration is loaded otherwise | `economyOpen()` caches by the configuration object. The shipped and test configurations are frozen; any future loading must keep configurations immutable or invalidate the cache |
+| **The technical bounds** (2.2) | K-3 and #86 | `MAX_BUILDING_LEVEL ≤ 1000` is an implementation constraint, not a ratified maximum. #86 accounts for the level-100 material tables in high-level and procedural zones |
+
+**The review's qualification of KE-19:** it shows a rejected ledger write handled, not a response lost after a successful commit. That the ledger write is never retried is shown by the code (`flushLedger()`, one call).
+
+### 2.8 Evidence for the corrections (local, the owner's laptop, 2026-11-30)
+
+- **The engine suite,** three times: **156 of 156** (152, plus 4).
+- **`npm run test:db`, both switches open,** after a reset: pgTAP **360 of 360**; API tests **111 passed**, 7 opt-in skipped. KE-20 to KE-23 passed. **KE-20's first local run** (it had been shown only in CI, 2.4).
+- **The browser suite:** three times, with the stack stopped: **371 of 371** (370, plus K2-E6).
+- **Not run again:** the economy-closed and both-closed runs. The corrections change nothing they check: the new API tests are skipped there, as all the economy's open-state tests are.
