@@ -681,35 +681,36 @@ test('KE-24 K2-4: the player record names the plot held; a correction for a King
 
 test('KE-25 K2-2-Q1: no correction may leave too little room to refund the construction under way', { skip: SKIP }, async () => {
   // A storehouse under way, paid 80 gold and 20 of each resource; no producer, so nothing accrues.
+  // (e4: e2 is deleted by KE-14.)
   const paid = COST.storehouse[1];
-  await owner('e2', 43, econ({
+  await owner('e4', 43, econ({
     stock: { ore: MAX - paid.ore - 5 }, rev: 1,
     construction: (now) => ({ id: '21111111-2222-4333-8444-555555555555', building: 'storehouse', toLevel: 1, startedAt: now - 1000, finishAt: now + 9e6, paid }),
   }));
-  await setHero('e2', (c) => { c.gold = MAX - paid.gold - 5; c.lastActionAt = 0; });
+  await setHero('e4', (c) => { c.gold = MAX - paid.gold - 5; c.lastActionAt = 0; });
   const before = await resourceLedger();
   const gold0 = await goldLedger('admin');
   // One past the room: refused, and nothing changes.
-  const over = await correct('e2', { stock: { ore: MAX - paid.ore + 1 } });
+  const over = await correct('e4', { stock: { ore: MAX - paid.ore + 1 } });
   assert.equal(over.status, 400, JSON.stringify(over.body));
   assert.match(over.body.error, /no room to refund/);
-  const overGold = await staffCall('update', { id: users.e2.charId, patch: { gold: MAX - paid.gold + 1 } });
+  const overGold = await staffCall('update', { id: users.e4.charId, patch: { gold: MAX - paid.gold + 1 } });
   assert.equal(overGold.status, 400, JSON.stringify(overGold.body));
   assert.match(overGold.body.error, /no room to refund/);
-  assert.equal((await heroRow('e2')).data.kingdom.stock.ore, MAX - paid.ore - 5);
-  assert.equal((await heroRow('e2')).data.gold, MAX - paid.gold - 5);
+  assert.equal((await heroRow('e4')).data.kingdom.stock.ore, MAX - paid.ore - 5);
+  assert.equal((await heroRow('e4')).data.gold, MAX - paid.gold - 5);
   // Exactly the room: accepted, and the cancel still refunds in full.
-  assert.equal((await correct('e2', { stock: { ore: MAX - paid.ore } })).status, 200);
-  assert.equal((await staffCall('update', { id: users.e2.charId, patch: { gold: MAX - paid.gold } })).status, 200);
+  assert.equal((await correct('e4', { stock: { ore: MAX - paid.ore } })).status, 200);
+  assert.equal((await staffCall('update', { id: users.e4.charId, patch: { gold: MAX - paid.gold } })).status, 200);
   assert.deepEqual(diff(before, await resourceLedger()), { 'admin_correction:ore': { amount: 5, count: 1 } });
   assert.deepEqual(await goldLedger('admin'), { amount: gold0.amount + 5, count: gold0.count + 1 });
-  const constructionId = (await heroRow('e2')).data.kingdom.construction.id;
-  await setHero('e2', (c) => { c.lastActionAt = 0; });
-  const cancel = await game('e2', 'kingdomCancel', { plotId: (await plotOf('e2')).id, constructionId });
+  const constructionId = (await heroRow('e4')).data.kingdom.construction.id;
+  await setHero('e4', (c) => { c.lastActionAt = 0; });
+  const cancel = await game('e4', 'kingdomCancel', { plotId: (await plotOf('e4')).id, constructionId });
   assert.equal(cancel.status, 200, JSON.stringify(cancel.body));
-  const after = (await heroRow('e2')).data;
+  const after = (await heroRow('e4')).data;
   assert.deepEqual([after.kingdom.stock.ore, after.gold, after.kingdom.construction], [MAX, MAX, null], 'refunded in full, to the limit');
-  await setHero('e2', (c) => { c.gold = 1000; c.kingdom.stock.ore = 0; });
+  await setHero('e4', (c) => { c.gold = 1000; c.kingdom.stock.ore = 0; });
 });
 
 test('KE-26 K2-1-Q3: the ledger read gives exact daily totals past the safe range, as decimal text; K2-1-Q4 its days', { skip: SKIP }, async () => {
