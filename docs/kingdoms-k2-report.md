@@ -543,7 +543,7 @@ The review accepted the economy's architecture, the settlement model, the persis
 
 ## 3. K2-3: the player's interface (authorized by the owner, 2026-11-30)
 
-**Status: at its review gate.** The owner authorized K2-3 on the verified merge of K2-2 ("Following successful merge and green CI the K2-3 is authorized"). `main`'s CI run 46413885148 passed on the merge, `402ea09`.
+**Status: at its review gate, with the review's corrections** (3.6). The owner authorized K2-3 on the verified merge of K2-2 ("Following successful merge and green CI the K2-3 is authorized"). `main`'s CI run 46413885148 passed on the merge, `402ea09`.
 - **The client only:** the browser's views and requests. The `game` and `admin` functions, the engine's rules and the database are unchanged.
 - **Dormant:** the economy is closed as shipped, so players see "The Kingdom's economy isn't open yet." in the management view, and nothing else of it. With the economy closed, the views send nothing economic.
 - **The names are final** (OD-4, the owner, 2026-11-30): **Ore, Food, Wood and Essence.**
@@ -565,9 +565,9 @@ The review accepted the economy's architecture, the settlement model, the persis
 
 **Account isolation:** every request records `gameGen`, and an answer for another sign-in is dropped, as K1-3's.
 
-**The server's clock.** The game function settles the Kingdom at the request's time, so a reply's `char.kingdom.clock` is the server's clock then. The view keeps the offset from the device's (`noteServerClock()`, from fresh replies only, reset with the Kingdom's state), and every construction time uses it. **Device clocks are never used alone.**
+**The server's clock.** The game function settles the Kingdom at the request's time, so a reply's `char.kingdom.clock` is the server's clock then. The view anchors it to the monotonic time the reply arrived at (`noteServerClock()`: `{ time, at: performance.now() }`, from fresh replies only, reset with the Kingdom's state), and the server's time now is that time plus the monotonic time elapsed (`serverNow()`). **The device's wall clock is never used,** so a clock changed during play changes nothing (K2-UI01, 3.6).
 
-**When a construction's finish comes:** while one is under way, its countdown and progress bar are **updated in place each second** (`updateCountdowns()`: their text and value only), so the view's markup doesn't change and nothing is rebuilt. Its scroll, focus and nodes stay, and no Kingdom read is sent by the tick. At the finish, **one quiet read** of the hero is made: once per construction, numbered, for this sign-in only, never while another request is on its way. It holds nothing. Its answer is used only if no newer hero arrived. If it fails, the view says "Finishing…" until the next answer, and it isn't retried.
+**When a construction's finish comes:** while one is under way, its countdown and progress bar are **updated in place each second** (`updateCountdowns()`: their text and value only), so the view's markup doesn't change and nothing is rebuilt. Its scroll, focus and nodes stay, and no Kingdom read is sent by the tick. At the finish, **one quiet read** of the hero is made: once per construction, numbered, for this sign-in only, never while another request is on its way. It holds nothing. Its answer is used only if no newer hero arrived. If it fails, the view says "Finishing…" until the next answer, and it isn't retried. **If it succeeds but finds the construction still under way** (the server's clock hadn't reached the finish), the fresh answer re-anchors the clock and one more check is allowed when the server's time reaches the finish: at most three in all for a construction (K2-UI02, 3.6).
 
 **The Hero tab's summary:** the stock, the levels, and any construction with when it finishes, inside the Kingdom Lands or out. **No Cancel** (question 5).
 
@@ -581,7 +581,7 @@ The review accepted the economy's architecture, the settlement model, the persis
 
 | Decision | Why |
 |---|---|
-| **The server's time from `char.kingdom.clock`** | No change to either function (K2-3 is client-only). Settlement sets the clock to the request's time, so a fresh reply carries the server's clock. **Its limits:** under a clock that runs back (Q6) the stored clock is ahead of the server's, so a countdown may read a little long; a malformed Kingdom's clock isn't used (no economy view) |
+| **The server's time from `char.kingdom.clock`,** anchored to `performance.now()` | No change to either function (K2-3 is client-only). Settlement sets the clock to the request's time, so a fresh reply carries the server's clock; monotonic time measures what has elapsed since. **Its limits:** under a clock that runs back (Q6) the stored clock is ahead of the server's, so a countdown may read a little long, and a finish check may come early (then K2-UI02's later check applies); a malformed Kingdom's clock isn't used (no economy view) |
 | **The finish read is its own quiet read,** not `resyncHero()` | `resyncHero()` is the refusal path: it holds the screen and withholds Claim and Release. A finish is expected, not a refusal |
 | **The countdown is updated in place each second,** never by a redraw | A redraw each second (the first version) rebuilt the whole sheet each second, because the countdown changed its markup: its scroll, its focus and the node under a press could all be lost, against Phases 1–4's focus rule. The countdown and progress bar are drawn empty and filled in place, so the markup stays the same; the tick also checks for the finish read. Only while a construction is under way |
 | **Release withheld during a construction,** with the reason | The server refuses it (question 11); offering it would only produce an error |
@@ -597,8 +597,9 @@ The review accepted the economy's architecture, the settlement model, the persis
 | **A stale confirmation can't act on replacement state:** a refusal reloads, and nothing is sent again | K5-4 (`kingdom_changed` and `plot_changed`: one request, one read of the hero) |
 | A doubled press sends one | K5-5 |
 | **Account isolation:** a late answer can't affect another signed-in hero | K5-6 |
-| **The clock shown is the server's** | K5-7 (the device's clock 3 hours ahead, and 3 hours behind) |
-| A construction finishes at its server time, signed in, once | K5-8; K5-15 (a failed finish read isn't retried) |
+| **The clock shown is the server's** | K5-7 (the device's clock 3 hours ahead, and 3 hours behind, from the start); **K5-18** (the device's clock moved an hour either way after sign-in: the countdown holds, no early read, and a finish is read on time) |
+| A construction finishes at its server time, signed in, once | K5-8; K5-15 (a failed finish read isn't retried); **K5-19** (a read that finds it still pending allows a later check, which finishes it) |
+| **A malformed ownership** (a missing or invalid plot) doesn't break ordinary play: the notice shows, nothing is managed or read by its plot | **K5-20** (no plot, and a plot off the map; in the Kingdom Lands and out), with K5-20b, its control |
 | **The view isn't rebuilt each second** while a construction counts down: its nodes, focus and scroll stay, and no read is sent | K5-16 (it failed on the first version, which redrew each second) |
 | **The fake backend's own plot check**, not an injected refusal | K5-17 |
 | The Hero tab's summary, with no Cancel | K5-9 (in the Kingdom Lands and out) |
@@ -636,7 +637,49 @@ The review accepted the economy's architecture, the settlement model, the persis
 
 ### 3.5 Not done in K2-3, and limits
 
+- **Not done, from the review's non-blocking observations:**
+  - a material drop that fills the storage keeps its amount in the log line that says so, and the card lists it too;
+  - the view doesn't explain a start refused because the construction revision is exhausted (K2-ENG04's boundary). The server refuses it, with its message.
+
 - **No server change:** K2-2's actions and refusals are used as they are.
 - **The admin console's economy** (the editor's corrections, the ledger's reads, the plot record's economy) is K2-4.
 - **Real devices and screen readers** aren't verified, as for every stage: owed before activation.
 - **The battle card** is checked by K5-10, not screened.
+
+### 3.6 Review corrections (the review of `b02a9b8`, 2026-11-30)
+
+The review accepted the interface's design:
+- the confirmation tiers;
+- the identities captured before a confirmation;
+- the refusal path without resending;
+- account isolation;
+- the in-place countdown;
+- Release withheld during a construction;
+- the Hero tab's summary;
+- the final names.
+
+It corroborated Dot's finding (K2-UI01), and **asked for three corrections. The owner authorized them** (2026-11-30); the two non-blocking observations are left as they are (3.5).
+
+| Finding | What changed | Its evidence |
+|---|---|---|
+| **K2-UI01:** the countdown depended on the device's wall clock (`Date.now() + offset`): a clock moved after sign-in moved every construction time, and could make the finish read early or late | **The server's time is anchored to `performance.now()`:** a fresh reply's `char.kingdom.clock` with the monotonic time it arrived at; the server's time now adds the monotonic time elapsed. The wall clock isn't used | **K5-18:** with the sheet open, the device's clock moved an hour ahead, then an hour back: the countdown still reads 2m, and no read is made early. A finish 3 seconds away, with the clock moved back an hour, is still read on time. **K5-7** (a clock off from the start) still passes |
+| **K2-UI02:** the finish read was marked done before its answer, so an answer finding the construction still pending used it up, and the view could stay on "Finishing…" | **A successful answer that still shows the construction** re-anchors the clock and allows one more check when the server's time reaches the finish, **at most three in all** for a construction. A failed read is still never retried, and there's no polling | **K5-19:** the server's finish is later than the client expected. The first read finds the construction pending; a second read, at the real finish, completes it: two reads, then the new level. **K5-15** (a failed read, not retried) still passes |
+| **K2-UI03:** several views assumed every Kingdom has a valid plot (`char.kingdom.plot.x`), so a missing plot could throw before the malformed-state notice could show | **`ownPlot()`:** the hero's plot only if it is a plot on the map. Used wherever the plot is read: the Explore screen and the desktop line at the gate, the Hero tab, the management sheet, the own-plot read, the plot map's window, My Kingdom, Release, and Delete's question. A malformed one shows "This Kingdom's records need a staff member's attention.", offers no management or release, and isn't read | **K5-20:** a Kingdom with no plot, and one with a plot off the map, in the Kingdom Lands and on the Overworld. The Hero tab shows the notice; nothing to manage; the map and Explore tabs work; no own-plot read is sent; no page error. **K5-20b,** its control: with a valid plot, the same filter does find the own-plot read |
+
+**Mutation checks for the corrections** (local; each correction undone, the tests aimed at it run, then restored), **one at a time:**
+
+| Undone | Caught by |
+|---|---|
+| C1 (UI01): times from the device's wall clock again | K5-18 |
+| C2 (UI02): a pending answer uses up the finish read | K5-19 |
+| C3 (UI03): the own-plot read by whatever plot is stored | K5-20 |
+| C4 (UI03): the Hero tab without its guard | K5-20 |
+| G7, rerun (the finish read's code changed around it): read on every redraw | K5-15 |
+
+**A slip in the first K5-20,** found before any result was taken: a backreference lost in an edit left its "no own-plot read" check unable to match anything. The check now uses one shared pattern, and K5-20b shows it finds a real own-plot read.
+
+**Evidence for the corrections** (local, the owner's laptop, 2026-11-30):
+- **The K2-3 browser tests:** 21 of 21.
+- **The browser suite,** three times, one run at a time: **392 of 392** (388, plus K5-18, K5-19, K5-20 and K5-20b).
+- **The engine suite,** three times: **156 of 156** (unchanged).
+- **`npm run test:db`** wasn't run locally: nothing the functions import changed. CI runs it.
