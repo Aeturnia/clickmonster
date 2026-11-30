@@ -528,8 +528,11 @@ test('hunts give no materials', () => {
   const owner = fighter(true);
   const hunt = { id: 'h1', zone: 'ashford', name: 'Old Tusk', level: 3, hp: 1, max_hp: 1, ends_at: new Date(T0 + H).toISOString() };
   startHuntBattle(owner, hunt);
+  const logBefore = owner.battle.log.length;
   const r = prng(3);
-  for (let i = 0; i < 20; i++) { owner.hp = 10_000; try { huntExchange(owner, hunt, 'melee', r); } catch { break; } }
+  let exchanges = 0;
+  for (let i = 0; i < 20; i++) { owner.hp = 10_000; try { huntExchange(owner, hunt, 'melee', r); exchanges++; } catch { break; } }
+  assert.ok(exchanges >= 1 && owner.battle.log.length > logBefore, `the hunt's exchanges ran (${exchanges})`);
   assert.equal(owner.kingdom.stock.material, 0);
 });
 

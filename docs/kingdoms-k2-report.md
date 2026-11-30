@@ -376,6 +376,7 @@ The re-review **resolved K2-DB01 to K2-DB03,** and accepted the fail-closed fix 
 | **The material log line** is written by the engine | The server needs it to award the drop. The battle's styling and the outcome card are K2-3's |
 | **Refusal codes:** `kingdom_changed` (409) for a changed `rev`, level or construction; `plot_changed` (409) for another ownership instance | Plan 2.7: the client reloads on either and sends nothing more |
 | **The three local configurations,** and `KINGDOM_ECONOMY_EXPECT_CLOSED=1` for the economy-closed run | Plan 3.1's switches row: K-1 may open without K-2 |
+| **Bounds the plan didn't fix:** `MAX_BUILDING_LEVEL` at most 1000; `BUILD_TIME` at most 10⁹ seconds (about 31 years); the material's level tables read monster levels above 100 as 100 | The first two keep the tables finite and every finish time far inside the safe range (Q1, Q2), whatever K-3 chooses within them. The tables are indexed 1 to 100 (plan 2.1); a stronger monster uses the last row |
 
 ### 2.3 Traceability
 
@@ -393,7 +394,7 @@ Each condition K2-2's review checks (plan 3.1, section 5, and K2-1's carry-forwa
 | **Q3** a K-1 Kingdom told apart from a partial or malformed K-2 state | E: "Q3: a K-1 Kingdom reads as empty"; "Q3: a partial or malformed K-2 state is refused, never repaired" (12 shapes: no settlement, no start, no release, nothing changed); KE-1 (the claim writes K-1's fields; the first save adds the rest) |
 | **Q4** bootstrap, retention as well as cost | E: "Q4: the bootstrap check …" (no first building payable from nothing; the material above its cap; never dropping; gold only; an unlimited cap) |
 | **Q5** a drop never reduces a stock above its cap | E: "Q5: a material drop adds up to the cap …"; "a kill at the material's cap adds nothing" |
-| **Q6** a clock that runs back | E: "Q6: a request whose time is at or before the clock changes nothing"; "Q6: under a clock that runs back, a start and a cancel apply at the stored clock" |
+| **Q6** a clock that runs back | E: "Q6: a request whose time is at or before the clock changes nothing"; "Q6: under a clock that runs back, a start and a cancel apply at the stored clock"; **KE-20** (an admin correction: applied as of the stored clock, the clock not moved back, no production recorded) |
 | **Q7** the guard and the banner ship with `MULT_KEYS` | K2-E1 (the banner, desktop and phone); K2-E2 (v9 and v8: disabled, and the `startEvent` and `setBase` bodies have no `materials` key); K2-E3 (the capability, closed: editable, its notice, sent); K2-E4 (open); K2-E5 (the moderators' line) |
 | **Switches** tested apart | C0 (both off: construction and corrections refused); C1 (Kingdoms open, the economy closed: the capability, a K-1 Kingdom never settled, no material, construction and corrections refused, release as in K-1); KE-* (both open) |
 | **5:** production depends only on server time | E: "production depends only on the server time it is given"; settlement takes the request's `now` only |
@@ -412,7 +413,7 @@ Each condition K2-2's review checks (plan 3.1, section 5, and K2-1's carry-forwa
 | **5:** a revoke during a construction refunds exactly its gold (a real `kingdomStart`) | KE-11 |
 | **5:** a refund above the cap is kept, and accrual pauses | E: "a stock above its cap … is kept, and doesn't accrue until it's below" |
 | **5:** a construction finishes at its server time, once | E: "across a construction's finish" (`rev` rises once); KE-7 (a finish that passed while signed out) |
-| **5:** hunts give no materials; a variant raises the chance | E: "hunts give no materials"; "a variant raises the material chance …" |
+| **5:** hunts give no materials; a variant raises the chance | E: "hunts give no materials" (after asserting the hunt's exchanges ran); "a variant raises the material chance …" |
 | **5:** non-owners' loot unchanged, draw for draw | E: "non-owners' fights match the engine before K2-2 draw for draw" (counts and loot recorded from `83215b6`); "non-owners' loot is draw for draw the same with the economy closed and open" |
 | **5:** owners' gem and relic chances unchanged | E: "owners' gem and relic chances are unchanged …" |
 | **5:** a failed or refused save writes no resource or `kingdom` gold entry | KE-4 |
@@ -435,7 +436,10 @@ Each condition K2-2's review checks (plan 3.1, section 5, and K2-1's carry-forwa
   - **A first attempt was stopped** by Claude Code when the laptop ran low on memory. It was rerun on the owner's go-ahead.
 - **The engine suite,** three times: **152 of 152** (116, plus the 36 economy tests).
 - **The browser suite,** three times, with the stack stopped: **370 of 370** (365, plus the 5 K2-2 tests).
-- **axe:** 0 violations of any impact, on the world settings with the field disabled (K2-E2) and with the dormant notice (K2-E3). No other page changes.
+- **Screens and axe, before and after:** the console's World settings, full page, at 320, 390, 768, 1024 and 1440, from `83215b6` and from this branch, with the deployed `admin` v9's `meta` (no economy capability: what ships). **axe: 0 violations of any impact, at every width, before and after;** no horizontal scroll.
+  - **After:** "Kingdom materials" in both forms, disabled, with "The server doesn't support this yet, so it isn't sent." Kept with the local evidence (`Documents/monstra-regna-evidence/k2-2-2026-11-29/`, `before/` and `after/`).
+  - **Also with axe:** K2-E2 (the field disabled) and K2-E3 (the dormant notice).
+  - **The players' banner** only leaves things out: an event without `materials` is drawn exactly as before, so it has no new screen.
 
 **Mutation checks** (local only, never committed). Each mutation replaced one rule, ran the tests aimed at it, and was restored.
 - **For a function,** the edge runtime's container was restarted, so it served the edit.
@@ -465,6 +469,12 @@ Each condition K2-2's review checks (plan 3.1, section 5, and K2-1's carry-forwa
 | S5: a correction not settled first | KE-16 |
 | S6: a release's forfeit not ledgered | KE-10 |
 
+**Added after the runs above** (the advisor's last check before the PR):
+- **KE-20**, Q6's admin-correction case. The three clean runs predate it; CI runs it (below).
+- **The hunt test** now asserts its exchanges ran before it checks the stock.
+
+- **KE-20's local run didn't finish.** A database run with it was stopped when the laptop ran out of memory: later test files couldn't start at all (`0xC0000142`), and the economy file failed from KE-12 on as memory ran out. The result isn't evidence either way. **On the owner's decision (2026-11-29), KE-20 is shown by CI's database job,** on its own runner, not locally. The run's numbers are in the PR's CI.
+
 **The property test** ran 600 trials. It caught N1, and a mistake in its own first version: a split past the interval's end, fixed before any result was taken.
 
 ### 2.5 Not done in K2-2, and limits
@@ -477,7 +487,8 @@ Each condition K2-2's review checks (plan 3.1, section 5, and K2-1's carry-forwa
 
 ### 2.6 Deviations from the plan
 
-- **None from the plan's design.** The decisions it left open are in 2.2.
+- **The product check (plan 2.1) is replaced.** The plan has the validator check the largest output times a bounded interval, and K2-2's tests state that bound. Instead, settlement takes `OUTPUT × (t1 − t0) + rem` in `BigInt`, exact for any interval, and the validator only bounds each output to a safe integer. Only whole safe integers are stored, and `'unlimited'` is a ceiling at the largest safe integer (2.2). Q2's tests show the exactness against a `BigInt` reference, and the ceiling.
+- **Otherwise none from the plan's design.** The decisions it left open, and three bounds it didn't fix, are in 2.2.
 - **Two existing assertions changed for the nested capability** (plan 2.8): `kingdoms-api.test.mjs`'s K-12 and `kingdoms-closed.test.mjs`'s `meta` check now expect `kingdoms.economy`. K-12 expects it open in CI's configuration and closed with `KINGDOM_ECONOMY_EXPECT_CLOSED=1`.
 - **One of K2-1's check-file mutations changed** (`resource-ledger-checks.test.mjs`).
   - **What happened:** the primary key narrowed to `(day, source)` assumed an empty ledger. Once K2-2's API tests (which run first) left rows in it, the narrower key couldn't be created. The undo then failed too, and the table was left without its key. That failed four check-file tests in the first full run, and the next runs' pgTAP.

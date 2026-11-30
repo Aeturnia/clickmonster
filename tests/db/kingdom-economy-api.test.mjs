@@ -527,3 +527,16 @@ test('KE-19 K2-1-Q2: a ledger write that fails after the commit is lost, never r
   await pause(1500);
   assert.deepEqual(diff(before, await resourceLedger()), {}, 'the entry was lost, and nothing wrote it later');
 });
+
+test('KE-20 Q6: under a clock that runs back, an admin correction applies at the stored clock and records no production', { skip: SKIP }, async () => {
+  // The stored clock a minute ahead of the server's: what a server whose clock ran back would see.
+  await owner('e3', 33, (now) => ({ ...econ({ levels: { mine: 1 }, stock: { ore: 7 } })(now), clock: now + 60_000 }));
+  const stored = (await heroRow('e3')).data.kingdom;
+  const before = await resourceLedger();
+  const fix = await staffCall('update', { id: users.e3.charId, patch: { kingdom: { stock: { ore: 40 }, levels: { farm: 1 } } } });
+  assert.equal(fix.status, 200, JSON.stringify(fix.body));
+  const k = (await heroRow('e3')).data.kingdom;
+  assert.equal(k.clock, stored.clock, 'the clock is not moved back');
+  assert.deepEqual([k.stock.ore, k.levels.farm, k.rem.ore], [40, 1, stored.rem.ore], 'corrected as of the stored clock, with nothing produced');
+  assert.deepEqual(diff(before, await resourceLedger()), { 'admin_correction:ore': { amount: 33, count: 1 } }, 'only the correction: no production for the run-back');
+});
