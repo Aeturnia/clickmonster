@@ -89,9 +89,16 @@ test('switches apart: a claimed Kingdom stays K-1\'s; nothing settles, produces 
     assert.equal(res.status, 400, `${action}: ${JSON.stringify(res.body)}`);
     assert.match(res.body.error, /economy isn’t open yet/);
   }
-  const fix = await call('admin', 'admin', 'update', { id: users.p.charId, patch: { kingdom: { stock: { ore: 5 } } } });
+  // A correction is refused while closed, even naming the Kingdom exactly as seen (K2-4).
+  const seen = await call('admin', 'admin', 'player', { id: users.p.charId });
+  assert.equal(seen.body.kingdomPlot.id, plotId);
+  const fix = await call('admin', 'admin', 'update', { id: users.p.charId, patch: { kingdom: { plot: plotId, rev: 0, stock: { ore: 5 } } } });
   assert.equal(fix.status, 409);
   assert.match(fix.body.error, /economy isn’t open yet/);
+  // The ledger's read answers while closed: read-only, and the console shows it so (K2-4).
+  const ledgerRead = await call('admin', 'admin', 'resourceLedger', { days: 14 });
+  assert.equal(ledgerRead.status, 200, JSON.stringify(ledgerRead.body));
+  assert.ok(Array.isArray(ledgerRead.body.rows));
   const rec = await call('admin', 'admin', 'kingdomPlot', { x: PX, y: PY });
   assert.equal(rec.body.economy.open, false);
   assert.deepEqual(rec.body.economy.state.stock, { ore: 0, food: 0, wood: 0, material: 0 }, 'shown as stored: empty');

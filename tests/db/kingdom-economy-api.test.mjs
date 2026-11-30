@@ -115,6 +115,15 @@ async function owner(who, n, econ = null, { gold = 1000 } = {}) {
   if (econ) await setHero(who, (c) => { Object.assign(c.kingdom, econ(Date.now())); c.lastActionAt = 0; });
   return (await plotOf(who)).id;
 }
+// K2-4: a correction names the Kingdom as staff saw it, from the hero's record: its ownership
+// instance and its settled revision. `seen` is a record read earlier, for a correction made from it.
+async function correct(who, kingdom, seen = null) {
+  const rec = seen || (await staffCall('player', { id: users[who].charId })).body;
+  const rev = rec.economy?.state?.rev ?? (await heroRow(who)).data.kingdom.rev;
+  return staffCall('update', { id: users[who].charId, patch: { kingdom: { plot: rec.kingdomPlot?.id, rev, ...kingdom } } });
+}
+const MAX = Number.MAX_SAFE_INTEGER;
+
 const econ = ({ stock = {}, levels = {}, rem = {}, construction = null, rev = 0 } = {}, clockAgo = 0) => (now) => ({
   stock: { ore: 0, food: 0, wood: 0, material: 0, ...stock },
   levels: { mine: 0, farm: 0, woodcutter: 0, storehouse: 0, ...levels },
@@ -434,7 +443,7 @@ test('KE-15 admin: the projection settles for show only; other edits preserve th
 test('KE-16 admin: a correction settles first, applies from the correction, and is ledgered', { skip: SKIP }, async () => {
   await owner('e4', 23, econ({ stock: { ore: 4 } }, 100_000)); // no mine yet; 100 seconds unsettled
   const before = await resourceLedger();
-  const fix = await staffCall('update', { id: users.e4.charId, patch: { kingdom: { stock: { ore: 40, food: 3 }, levels: { mine: 1 } } } });
+  const fix = await correct('e4', { stock: { ore: 40, food: 3 }, levels: { mine: 1 } });
   assert.equal(fix.status, 200, JSON.stringify(fix.body));
   const k = (await heroRow('e4')).data.kingdom;
   assert.deepEqual([k.stock.ore, k.stock.food, k.levels.mine], [40, 3, 1]);
@@ -449,10 +458,10 @@ test('KE-16 admin: a correction settles first, applies from the correction, and 
   assert.ok(later.stock.ore >= 43 && later.stock.ore < 50, `the corrected level applies from the correction, not the 100 seconds before: ${later.stock.ore}`);
   // Refused for a building under construction, and for a level above the maximum.
   await setHero('e4', (c) => { c.kingdom.construction = { id: '11111111-2222-4333-8444-555555555555', building: 'farm', toLevel: 1, startedAt: c.kingdom.clock, finishAt: c.kingdom.clock + 9e6, paid: COST.farm[1] }; });
-  const busy = await staffCall('update', { id: users.e4.charId, patch: { kingdom: { levels: { farm: 2 } } } });
+  const busy = await correct('e4', { levels: { farm: 2 } });
   assert.equal(busy.status, 400);
   assert.match(busy.body.error, /under construction/);
-  const high = await staffCall('update', { id: users.e4.charId, patch: { kingdom: { levels: { mine: 4 } } } });
+  const high = await correct('e4', { levels: { mine: 4 } });
   assert.equal(high.status, 400);
 });
 
@@ -533,7 +542,7 @@ test('KE-20 Q6: under a clock that runs back, an admin correction applies at the
   await owner('e3', 33, (now) => ({ ...econ({ levels: { mine: 1 }, stock: { ore: 7 } })(now), clock: now + 60_000 }));
   const stored = (await heroRow('e3')).data.kingdom;
   const before = await resourceLedger();
-  const fix = await staffCall('update', { id: users.e3.charId, patch: { kingdom: { stock: { ore: 40 }, levels: { farm: 1 } } } });
+  const fix = await correct('e3', { stock: { ore: 40 }, levels: { farm: 1 } });
   assert.equal(fix.status, 200, JSON.stringify(fix.body));
   const k = (await heroRow('e3')).data.kingdom;
   assert.equal(k.clock, stored.clock, 'the clock is not moved back');
@@ -611,7 +620,7 @@ test('KE-23 K2-ENG03: a malformed Kingdom is kept exactly as stored through ordi
     assert.equal(res.status, 400, `${action}: ${JSON.stringify(res.body)}`);
     assert.match(res.body.error, /need a staff member’s attention/, action);
   }
-  const fix = await staffCall('update', { id: users.e1.charId, patch: { kingdom: { stock: { ore: 50 } } } });
+  const fix = await correct('e1', { stock: { ore: 50 } });
   assert.equal(fix.status, 409);
   assert.match(fix.body.error, /need a staff member’s attention/);
   const [x, y] = P(37);
@@ -630,4 +639,100 @@ test('KE-23 K2-ENG03: a malformed Kingdom is kept exactly as stored through ordi
   assert.equal(won.battle.rewards.material, undefined, 'with no material');
   assert.deepEqual((await heroRow('e1')).data.kingdom, stored, 'still exactly as stored');
   assert.deepEqual(diff(before, await resourceLedger()), {}, 'nothing recorded');
+});
+
+// ------------------------------------------------------------ K2-4: the admin console's server side
+test('KE-24 K2-4: the player record names the plot held; a correction for a Kingdom that changed since it was seen is refused, and changes nothing', { skip: SKIP }, async () => {
+  const first = await owner('e5', 41, econ({ stock: { ore: 10 } }));
+  const seen = (await staffCall('player', { id: users.e5.charId })).body;
+  assert.equal(seen.kingdomPlot.id, first, 'the record names the ownership instance');
+  assert.deepEqual([seen.kingdomPlot.x, seen.kingdomPlot.y], P(41));
+  // No identity at all: refused.
+  const bare = await staffCall('update', { id: users.e5.charId, patch: { kingdom: { stock: { ore: 9 } } } });
+  assert.equal(bare.status, 400, JSON.stringify(bare.body));
+  // Released and claimed again since: the old view's correction is plot_changed.
+  assert.equal((await game('e5', 'kingdomRelease', { plotId: first })).status, 200);
+  await clearPlots(P(42));
+  const [x, y] = P(42);
+  assert.equal((await game('e5', 'kingdomClaim', { x, y })).status, 200);
+  const before = await resourceLedger();
+  const stored = (await heroRow('e5')).data.kingdom;
+  const stale = await correct('e5', { stock: { ore: 9 } }, seen);
+  assert.equal(stale.status, 409, JSON.stringify(stale.body));
+  assert.equal(stale.body.reason, 'plot_changed');
+  assert.deepEqual((await heroRow('e5')).data.kingdom, stored, 'nothing applied to the new Kingdom');
+  // A construction started since: the old view's correction is kingdom_changed.
+  await setHero('e5', (c) => { Object.assign(c.kingdom, econ({ stock: { ore: 10 } })(Date.now())); c.gold = 1000; c.lastActionAt = 0; });
+  const seen2 = (await staffCall('player', { id: users.e5.charId })).body;
+  const plotId = seen2.kingdomPlot.id;
+  const start = await game('e5', 'kingdomStart', { plotId, building: 'farm', fromLevel: 0, rev: seen2.economy.state.rev });
+  assert.equal(start.status, 200, JSON.stringify(start.body));
+  const started = (await heroRow('e5')).data.kingdom;
+  const moved = await correct('e5', { stock: { food: 7 } }, seen2);
+  assert.equal(moved.status, 409, JSON.stringify(moved.body));
+  assert.equal(moved.body.reason, 'kingdom_changed');
+  assert.deepEqual((await heroRow('e5')).data.kingdom.stock, started.stock, 'nothing applied');
+  assert.deepEqual(diff(before, await resourceLedger()), { 'construction:ore': { amount: -10, count: 1 } }, 'only the start was recorded');
+  // Read again, the same correction applies.
+  const fresh = await correct('e5', { stock: { food: 7 } });
+  assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+  assert.equal((await heroRow('e5')).data.kingdom.stock.food, 7);
+});
+
+test('KE-25 K2-2-Q1: no correction may leave too little room to refund the construction under way', { skip: SKIP }, async () => {
+  // A storehouse under way, paid 80 gold and 20 of each resource; no producer, so nothing accrues.
+  const paid = COST.storehouse[1];
+  await owner('e2', 43, econ({
+    stock: { ore: MAX - paid.ore - 5 }, rev: 1,
+    construction: (now) => ({ id: '21111111-2222-4333-8444-555555555555', building: 'storehouse', toLevel: 1, startedAt: now - 1000, finishAt: now + 9e6, paid }),
+  }));
+  await setHero('e2', (c) => { c.gold = MAX - paid.gold - 5; c.lastActionAt = 0; });
+  const before = await resourceLedger();
+  const gold0 = await goldLedger('admin');
+  // One past the room: refused, and nothing changes.
+  const over = await correct('e2', { stock: { ore: MAX - paid.ore + 1 } });
+  assert.equal(over.status, 400, JSON.stringify(over.body));
+  assert.match(over.body.error, /no room to refund/);
+  const overGold = await staffCall('update', { id: users.e2.charId, patch: { gold: MAX - paid.gold + 1 } });
+  assert.equal(overGold.status, 400, JSON.stringify(overGold.body));
+  assert.match(overGold.body.error, /no room to refund/);
+  assert.equal((await heroRow('e2')).data.kingdom.stock.ore, MAX - paid.ore - 5);
+  assert.equal((await heroRow('e2')).data.gold, MAX - paid.gold - 5);
+  // Exactly the room: accepted, and the cancel still refunds in full.
+  assert.equal((await correct('e2', { stock: { ore: MAX - paid.ore } })).status, 200);
+  assert.equal((await staffCall('update', { id: users.e2.charId, patch: { gold: MAX - paid.gold } })).status, 200);
+  assert.deepEqual(diff(before, await resourceLedger()), { 'admin_correction:ore': { amount: 5, count: 1 } });
+  assert.deepEqual(await goldLedger('admin'), { amount: gold0.amount + 5, count: gold0.count + 1 });
+  const constructionId = (await heroRow('e2')).data.kingdom.construction.id;
+  await setHero('e2', (c) => { c.lastActionAt = 0; });
+  const cancel = await game('e2', 'kingdomCancel', { plotId: (await plotOf('e2')).id, constructionId });
+  assert.equal(cancel.status, 200, JSON.stringify(cancel.body));
+  const after = (await heroRow('e2')).data;
+  assert.deepEqual([after.kingdom.stock.ore, after.gold, after.kingdom.construction], [MAX, MAX, null], 'refunded in full, to the limit');
+  await setHero('e2', (c) => { c.gold = 1000; c.kingdom.stock.ore = 0; });
+});
+
+test('KE-26 K2-1-Q3: the ledger read gives exact daily totals past the safe range, as decimal text; K2-1-Q4 its days', { skip: SKIP }, async () => {
+  const day = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+  const key = `day=eq.${day}&source=eq.refund&resource=eq.wood`;
+  const old = (await (await service(`/rest/v1/resource_ledger?${key}&select=amount::text,count`)).json())[0] || null;
+  sql(`insert into public.resource_ledger (day, source, resource, amount, count) values ('${day}', 'refund', 'wood', 9007199254740993, 2)
+    on conflict (day, source, resource) do update set amount = excluded.amount, count = excluded.count`);
+  try {
+    const read = await staffCall('resourceLedger', { days: 3 });
+    assert.equal(read.status, 200, JSON.stringify(read.body));
+    assert.equal(read.body.days, 3);
+    const row = read.body.rows.find((r) => r.day === day && r.source === 'refund' && r.resource === 'wood');
+    assert.deepEqual(row, { day, source: 'refund', resource: 'wood', amount: '9007199254740993', count: 2 }, 'exact, as text');
+    assert.ok(read.body.rows.every((r) => typeof r.amount === 'string' && /^-?\d+$/.test(r.amount)), 'every amount as decimal text');
+    // Two days back is outside a two-day window (today and yesterday).
+    const near = await staffCall('resourceLedger', { days: 2 });
+    assert.equal(near.body.rows.some((r) => r.day === day), false);
+    // Out of range: the default fortnight.
+    for (const days of [0, 32, 'x', -1]) assert.equal((await staffCall('resourceLedger', { days })).body.days, 14, String(days));
+  } finally {
+    sql(old
+      ? `update public.resource_ledger set amount = ${old.amount}, count = ${old.count} where day = '${day}' and source = 'refund' and resource = 'wood'`
+      : `delete from public.resource_ledger where day = '${day}' and source = 'refund' and resource = 'wood'`);
+  }
 });

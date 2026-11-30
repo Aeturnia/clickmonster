@@ -24,6 +24,7 @@ export const RESOURCES = Object.freeze(['ore', 'food', 'wood', 'material']);
 export const COST_KEYS = Object.freeze(['gold', 'ore', 'food', 'wood', 'material']);
 // OD-4's working name for the material. The display names are final before K2-3.
 export const RESOURCE_NAME = Object.freeze({ ore: 'Ore', food: 'Food', wood: 'Wood', material: 'Essence' });
+export const BUILDING_NAME = Object.freeze({ mine: 'Mine', farm: 'Farm', woodcutter: 'Woodcutter', storehouse: 'Storehouse' });
 
 export const UNLIMITED = 'unlimited';
 export const HOUR_MS = 3600000;

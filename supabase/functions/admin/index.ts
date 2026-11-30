@@ -42,7 +42,8 @@ const json = (body: unknown, status = 200) =>
 
 class AdminError extends Error {
   status: number;
-  constructor(message: string, status = 400) { super(message); this.status = status; }
+  reason?: string; // a stable code the console acts on (K2-4: plot_changed, kingdom_changed)
+  constructor(message: string, status = 400, reason?: string) { super(message); this.status = status; this.reason = reason; }
 }
 
 type Staff = { id: string; email: string; role: 'admin' | 'moderator' };
@@ -92,6 +93,9 @@ function economyView(kingdom: any) {
   const r = readEconomy(kingdom);
   return r.malformed ? { malformed: r.malformed } : { state: r.state, at: null, open: false };
 }
+
+const KINGDOM_CHANGED = 'This Kingdom has changed since you looked. Reload the hero and check it again.';
+const REFUND_ROOM = 'That leaves no room to refund the construction under way if it’s cancelled. Choose a smaller amount, or wait until the construction ends.';
 
 // The resource ledger's entries for a correction, sent once after the save commits, never retried
 // (K2-1-Q2; plan 2.6).
@@ -158,7 +162,15 @@ async function getPlayer(staff: Staff, id: string) {
     email = data?.user?.email || null;
   }
   delete row.user_id;
-  return { player: row, history, actions, email, economy: economyView(row.data?.kingdom) };
+  // K2-4 (plan 2.8): the ownership instance the hero holds now, which a correction names.
+  let kingdomPlot = null;
+  if (hasKingdom(row.data)) {
+    const { data: plot, error } = await db.from('kingdom_plots').select('id, x, y')
+      .eq('character_id', row.id).eq('status', 'claimed').maybeSingle();
+    if (error) throw error;
+    kingdomPlot = plot || null;
+  }
+  return { player: row, history, actions, email, economy: economyView(row.data?.kingdom), kingdomPlot };
 }
 
 // Admin-only hero editor. Only known fields, validated.
@@ -222,16 +234,30 @@ async function updatePlayer(staff: Staff, id: string, patch: any) {
   // Kingdom is settled first, at this request's time, so a corrected level applies only from now. It
   // can't add or remove a Kingdom, move its plot or write a construction (I-1, the revoke's contract),
   // and a building under construction keeps its level (its construction raises it from there).
+  //
+  // K2-4: a correction names the Kingdom it was made for, as shown: its ownership instance (`plot`)
+  // and its revision once settled (`rev`). A release and reclaim since then is plot_changed; a
+  // construction started, cancelled or finished since then is kingdom_changed. Either is refused,
+  // and nothing is applied to the Kingdom the hero holds now. The values are then absolute: the
+  // corrected stock replaces what the Kingdom holds at this request's time, and the difference is
+  // ledgered as admin_correction.
   let resourceEntries: Array<{ source: string; resource: string; amount: number }> = [];
   if (patch.kingdom != null) {
     if (!economyOpen()) throw new AdminError(ECONOMY_CLOSED, 409);
     if (!hasKingdom(c)) throw new AdminError('This hero has no Kingdom.');
+    const pk = patch.kingdom;
+    const plotId = Number(pk.plot);
+    if (!Number.isSafeInteger(plotId) || plotId < 1 || !Number.isSafeInteger(pk.rev)) throw new AdminError('Reload the hero and correct the Kingdom again.');
+    const { data: held, error: e1 } = await db.from('kingdom_plots').select('id')
+      .eq('character_id', row.id).eq('status', 'claimed').maybeSingle();
+    if (e1) throw e1;
+    if (!held || Number(held.id) !== plotId) throw new AdminError(KINGDOM_CHANGED, 409, 'plot_changed');
     const econ = economyConfig();
     const settled = settle(c.kingdom, Date.now(), econ);
     if (settled.malformed) throw new AdminError(KINGDOM_MALFORMED, 409);
+    if (c.kingdom.rev !== pk.rev) throw new AdminError(KINGDOM_CHANGED, 409, 'kingdom_changed');
     for (const r of RESOURCES) if (settled.produced[r]) resourceEntries.push({ source: 'production', resource: r, amount: settled.produced[r] });
     const k = c.kingdom;
-    const pk = patch.kingdom;
     const whole = (v: any, max = Number.MAX_SAFE_INTEGER) => {
       const n = Number(v);
       if (!Number.isSafeInteger(n) || n < 0 || n > max) throw new AdminError(`Invalid number: ${v}`);
@@ -253,6 +279,18 @@ async function updatePlayer(staff: Staff, id: string, patch: any) {
       changes[`kingdom.levels.${b}`] = [k.levels[b], v];
       k.levels[b] = v;
     }
+  }
+  // K2-2-Q1, refund headroom: a construction under way must stay cancellable for its full refund,
+  // so no correction may leave a stock, or the gold carried, too high to take it back. The
+  // construction is the one stored (settled above for a Kingdom correction; a gold-only edit isn't
+  // settled, plan 2.5, so a construction already past its finish counts too: the stricter reading).
+  const stored = hasKingdom(c) ? readEconomy(c.kingdom) : null;
+  const owed = stored && !stored.malformed ? stored.state.construction?.paid : null;
+  if (owed) {
+    for (const r of RESOURCES) {
+      if (changes[`kingdom.stock.${r}`] && !Number.isSafeInteger(c.kingdom.stock[r] + owed[r])) throw new AdminError(REFUND_ROOM);
+    }
+    if (changes.gold && !Number.isSafeInteger(c.gold + owed.gold)) throw new AdminError(REFUND_ROOM);
   }
   if (patch.heal) { c.hp = maxHp(c); changes.heal = true; }
   if (patch.clearBattle) { c.battle = null; changes.clearBattle = true; }
@@ -412,6 +450,21 @@ async function economy(days = 14) {
   const { data, error } = await db.from('ledger').select('*').gte('day', since).order('day', { ascending: false });
   if (error) throw error;
   return { rows: data };
+}
+
+// The resource ledger's daily totals (K2-4; plan 2.6, 2.8), for staff. `amount` is a bigint that
+// can pass JavaScript's safe range (K2-1-Q3), so it's read as decimal text and never parsed here:
+// the console sums it exactly. Each day has at most 24 rows (6 sources by 4 resources, the primary
+// key), so 31 days fit well inside PostgREST's row limit.
+const LEDGER_DAYS_MAX = 31;
+async function resourceLedgerRows(days: unknown) {
+  const n = Number(days);
+  const d = Number.isInteger(n) && n >= 1 && n <= LEDGER_DAYS_MAX ? n : 14;
+  const since = new Date(Date.now() - (d - 1) * DAY).toISOString().slice(0, 10);
+  const { data, error } = await db.from('resource_ledger').select('day, source, resource, amount::text, count')
+    .gte('day', since).order('day', { ascending: false }).limit(LEDGER_DAYS_MAX * 24);
+  if (error) throw error;
+  return { days: d, since, rows: data };
 }
 
 // ---------------------------------------------------------------- zones
@@ -837,6 +890,7 @@ async function handle(staff: Staff, action: string, a: any) {
     case 'startHunt': requireAdmin(staff); return await startHunt(staff, a);
     case 'cancelHunt': requireAdmin(staff); return await cancelHunt(staff, String(a.id));
     case 'economy': return await economy(Number(a.days) || 14);
+    case 'resourceLedger': return await resourceLedgerRows(a.days);
     case 'zones': return await listZones();
     case 'chatLog': return await chatLog(a);
     case 'chatDelete': return await chatDelete(staff, Number(a.id));
@@ -862,7 +916,9 @@ async function handle(staff: Staff, action: string, a: any) {
       // The Kingdoms capability (Q3): the console asks for Kingdom data only when this is present.
       // Older functions (admin v8) have no such key.
       // K-2 (plan 2.8): the economy's capability, inside it. admin v9 has no `economy` key, and the
-      // console then never sends an economic field, the `materials` multiplier included.
+      // console then never sends an economic field, the `materials` multiplier included. Version 1
+      // includes K2-4's `resourceLedger` read and the correction's identity: no function reporting
+      // version 1 without them was ever deployed.
       kingdoms: { version: 1, open: kingdomsOpen(), economy: { version: 1, open: economyOpen() } },
     };
     default: throw new AdminError('Unknown action.');
@@ -885,7 +941,7 @@ Deno.serve(async (req) => {
     await refreshZones();
     return json(await handle(staff, String(body?.action || ''), body?.args || {}));
   } catch (err) {
-    if (err instanceof AdminError) return json({ error: err.message }, err.status);
+    if (err instanceof AdminError) return json(err.reason ? { error: err.message, reason: err.reason } : { error: err.message }, err.status);
     console.error(err);
     return json({ error: err instanceof Error && !('code' in err) ? err.message : 'Server error.' }, 500);
   }

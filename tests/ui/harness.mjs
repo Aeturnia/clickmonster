@@ -27,7 +27,8 @@ import { startHuntBattle, huntExchange } from '../../public/js/engine/hunt.js';
 import { setKingdomConfig, kingdomConfig, TEST_CONFIG } from '../../public/js/data/kingdoms.js';
 import { claimKingdom, releaseKingdom, economyReady, hasKingdom } from '../../public/js/engine/kingdom.js';
 import { setEconomyConfig, economyConfig, economyOpen, TEST_ECONOMY } from '../../public/js/data/kingdom-economy.js';
-import { settle as settleEconomy, startConstruction, cancelConstruction, KingdomRefusal } from '../../public/js/engine/kingdom-economy.js';
+import { settle as settleEconomy, startConstruction, cancelConstruction, KingdomRefusal, projectEconomy, readEconomy } from '../../public/js/engine/kingdom-economy.js';
+import { RESOURCES as ECON_RESOURCES, BUILDINGS as ECON_BUILDINGS } from '../../public/js/data/kingdom-economy.js';
 import { checkNews, canDeleteNews } from '../../public/js/data/news.js';
 import { newsResponse } from '../../netlify/edge-functions/news.js';
 
@@ -208,10 +209,12 @@ export class FakeBackend {
   // table: { plots: [{ x, y, status, character_id? , name? }] }. Plots named by `name` belong to that
   // other hero. Every Kingdom request is recorded in kingdomCalls, closed or open.
   // adminEconomy (K2-2): inside that capability, the economy's: absent (admin v9, deployed now),
-  // 'closed' or 'open' (meta.kingdoms.economy; docs/kingdoms-k2-plan.md 2.8).
+  // 'closed' or 'open' (meta.kingdoms.economy; docs/kingdoms-k2-plan.md 2.8). With it (K2-4), the
+  // player and plot records carry the Kingdom's economy, corrections apply while 'open', and
+  // resourceLedger answers with `resourceLedger` rows (amounts as decimal text, as the function sends).
   // adminKingdoms (K1-4): the admin function's Kingdoms capability, 'v8' (the deployed function),
   // 'closed' or 'open'; see adminKingdom() for its Kingdom actions.
-  constructor({ hero = makeHero(), players = [], chat = [], events = [], seed = 7, zones = [], quests = null, reports = null, worldEvents = [], activeHunts = [], news = [], kingdoms = null, adminKingdoms = null, adminEconomy = null, economy = false } = {}) {
+  constructor({ hero = makeHero(), players = [], chat = [], events = [], seed = 7, zones = [], quests = null, reports = null, worldEvents = [], activeHunts = [], news = [], kingdoms = null, adminKingdoms = null, adminEconomy = null, economy = false, resourceLedger = null } = {}) {
     this.kingdomsOpen = !!kingdoms;
     // K2-3: the Kingdom economy open too, on its test values (pair with kingdomsOn() and economyOn()).
     this.economyOpen = !!kingdoms && !!economy;
@@ -219,6 +222,7 @@ export class FakeBackend {
     // key in meta, and no Kingdom actions), 'closed' or 'open'. By default, open with kingdoms, else v8.
     this.adminKingdoms = adminKingdoms || (kingdoms ? 'open' : 'v8');
     this.adminEconomy = adminEconomy;
+    this.resourceLedger = resourceLedger || []; // the resource ledger's rows (K2-4): { day, source, resource, amount: '<digits>', count }
     this.adminKingdomCalls = []; // { action, args, account }: every Kingdom request to the admin function
     this.kingdomCalls = []; // { kind: 'read' | 'owners' | 'finder' | 'action', ... }
     this.nextPlotId = 101;
@@ -582,9 +586,30 @@ export class FakeBackend {
       case 'player': {
         const p = find(String(a.id));
         if (!p) throw err('No such hero.', 404);
-        return { player: { ...p, data: heroOf(p) }, history: D.history[p.id] || [], actions: D.log.filter((l) => l.target_id === p.id), email: p.id === 'char-player' ? ACCOUNTS.player.email : null };
+        const out = { player: { ...p, data: heroOf(p) }, history: D.history[p.id] || [], actions: D.log.filter((l) => l.target_id === p.id), email: p.id === 'char-player' ? ACCOUNTS.player.email : null };
+        // K2-4: with the economy's capability, the Kingdom's economy and the plot held (admin v9 has neither).
+        if (this.adminEconomy) {
+          const k = out.player.data.kingdom;
+          out.economy = this.economyView(k);
+          const held = k ? this.plots.find((pl) => pl.character_id === p.id && pl.status === 'claimed') : null;
+          out.kingdomPlot = held ? { id: held.id, x: held.x, y: held.y } : null;
+        }
+        return out;
       }
-      case 'update': requireAdmin(); log({ action: 'edit', target_id: a.id, target_name: find(a.id)?.name, details: a.patch }); return { player: find(a.id) };
+      case 'update': {
+        requireAdmin();
+        if (a.patch?.kingdom != null) this.adminCorrect(a, { err, log, find });
+        else log({ action: 'edit', target_id: a.id, target_name: find(a.id)?.name, details: a.patch });
+        return { player: find(a.id) };
+      }
+      case 'resourceLedger': {
+        this.adminKingdomCalls.push({ action, args: structuredClone(a), account: user.id });
+        if (!this.adminEconomy) throw err('Unknown action.');
+        const n = Number(a.days);
+        const days = Number.isInteger(n) && n >= 1 && n <= 31 ? n : 14;
+        const since = new Date(Date.now() - (days - 1) * 86400000).toISOString().slice(0, 10);
+        return { days, since, rows: this.resourceLedger.filter((r) => r.day >= since) };
+      }
       case 'sanction': {
         const kind = String(a.kind);
         const text = String(a.reason || '').trim();
@@ -760,6 +785,61 @@ export class FakeBackend {
     }
   }
 
+  // K2-4: a Kingdom's economy as the admin function shows it (economyView): settled for show while
+  // the economy is open, as stored while closed, and malformed as such. On the test values.
+  economyView(kingdom) {
+    if (!kingdom || typeof kingdom !== 'object') return null;
+    if (this.adminEconomy === 'open') {
+      const pr = projectEconomy(kingdom, Date.now(), TEST_ECONOMY);
+      return pr.malformed ? { malformed: pr.malformed } : { state: pr.state, at: pr.at, open: true };
+    }
+    const r = readEconomy(kingdom);
+    return r.malformed ? { malformed: r.malformed } : { state: r.state, at: null, open: false };
+  }
+
+  // K2-4: a correction, as the admin function checks it: refused while closed; the Kingdom named as
+  // seen (its ownership instance, then its settled revision); settled first; a building under
+  // construction can't be corrected; and the refund's headroom kept (K2-2-Q1). Recorded in
+  // adminCorrections, and in the audit log.
+  adminCorrect(a, { err, log, find }) {
+    (this.adminCorrections ||= []).push(structuredClone(a));
+    if (this.adminEconomy !== 'open') throw err('The Kingdom’s economy isn’t open yet.', 409);
+    if (a.id !== 'char-player') throw err('This hero has no Kingdom.');
+    const c = this.heroes[ACCOUNTS.player.id];
+    if (!hasKingdom(c)) throw err('This hero has no Kingdom.');
+    const pk = a.patch.kingdom;
+    const plotId = Number(pk.plot);
+    if (!Number.isSafeInteger(plotId) || plotId < 1 || !Number.isSafeInteger(pk.rev)) throw err('Reload the hero and correct the Kingdom again.');
+    const changed = (reason) => Object.assign(err('This Kingdom has changed since you looked. Reload the hero and check it again.', 409), { reason });
+    const held = this.plots.find((pl) => pl.character_id === 'char-player' && pl.status === 'claimed');
+    if (!held || held.id !== plotId) throw changed('plot_changed');
+    const draft = structuredClone(c);
+    const settled = settleEconomy(draft.kingdom, Date.now(), TEST_ECONOMY);
+    if (settled.malformed) throw err('This Kingdom’s records need a staff member’s attention.', 409);
+    if (draft.kingdom.rev !== pk.rev) throw changed('kingdom_changed');
+    const k = draft.kingdom;
+    const changes = {};
+    for (const r of ECON_RESOURCES) {
+      if (pk.stock?.[r] == null || pk.stock[r] === k.stock[r]) continue;
+      changes[`kingdom.stock.${r}`] = [k.stock[r], pk.stock[r]];
+      k.stock[r] = pk.stock[r];
+    }
+    for (const b of ECON_BUILDINGS) {
+      if (pk.levels?.[b] == null || pk.levels[b] === k.levels[b]) continue;
+      if (pk.levels[b] > TEST_ECONOMY.MAX_BUILDING_LEVEL) throw err(`Invalid number: ${pk.levels[b]}`);
+      if (k.construction?.building === b) throw err('That building is under construction. Its level can’t be corrected until the construction finishes or is cancelled.');
+      changes[`kingdom.levels.${b}`] = [k.levels[b], pk.levels[b]];
+      k.levels[b] = pk.levels[b];
+    }
+    const owed = k.construction?.paid;
+    if (owed) for (const r of ECON_RESOURCES) {
+      if (changes[`kingdom.stock.${r}`] && !Number.isSafeInteger(k.stock[r] + owed[r])) throw err('That leaves no room to refund the construction under way if it’s cancelled. Choose a smaller amount, or wait until the construction ends.');
+    }
+    if (!Object.keys(changes).length) throw err('Nothing changed.');
+    c.kingdom = draft.kingdom; // the hero object stays the one tests hold
+    log({ action: 'edit', target_id: a.id, target_name: find(a.id)?.name, details: changes });
+  }
+
   // The admin function's Kingdom actions (supabase/functions/admin/index.ts, K1-2) on the same plots
   // as the fake game function. Reads for any staff member; the changes are admin only, refused while
   // closed, checked as the database functions check them, and each writes its audit entry.
@@ -786,7 +866,8 @@ export class FakeBackend {
       if (!pl.character_id) return { plot: row(pl), owner: null, kingdom: null };
       const o = ownerOf(pl.character_id);
       // Another hero (no fake hero row): their Kingdom is the plot, as I-1 has it.
-      return { plot: row(pl), owner: o.owner, kingdom: o.other ? { plot: { x, y }, claimedAt: 1 } : o.kingdom };
+      const kingdom = o.other ? { plot: { x, y }, claimedAt: 1 } : o.kingdom;
+      return { plot: row(pl), owner: o.owner, kingdom, ...(this.adminEconomy ? { economy: this.economyView(kingdom) } : {}) };
     }
     if (action === 'kingdomSearch') {
       const q = String(a.q || '').trim().toLowerCase();

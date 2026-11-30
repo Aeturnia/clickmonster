@@ -99,9 +99,12 @@ async function call(action, args = {}) {
   if (error) {
     let msg = 'Request failed.';
     const status = error.context?.status;
-    try { msg = (await error.context.json()).error || msg; } catch { /* not json */ }
+    let reason;
+    try { const b = await error.context.json(); msg = b.error || msg; reason = typeof b.reason === 'string' ? b.reason : undefined; } catch { /* not json */ }
     if (status == null) throw new Error(`Can't reach the server. ${msg}`);
-    throw Object.assign(new Error(msg), { status }); // the status: a Kingdom change refused as stale is a 409 (K1-4)
+    // The status: a Kingdom change refused as stale is a 409 (K1-4). The reason: a correction refused
+    // because the Kingdom changed since it was seen (K2-4: plot_changed, kingdom_changed).
+    throw Object.assign(new Error(msg), { status, reason });
   }
   // A successful request clears connection problems.
   const before = problems.length;
@@ -346,6 +349,7 @@ function viewPlayer() {
       <p class="small">Gold ${fmt(c.gold)} carried, ${fmt(c.bank)} banked. Kills ${fmt(c.kills)}, deaths ${fmt(c.deaths)}, quests ${fmt(c.questsDone || 0)}, duels won ${fmt(c.pvpWins || 0)}.</p>
       ${kingdoms.playerLine(c)}
     </section>
+    ${kingdoms.playerEconomy(st.player)}
     <section class="box" aria-labelledby="mod-title"><h2 id="mod-title">Moderation</h2>
       <p class="small">${sanctionSummary(p)}</p>
       ${sanctionForm(p, 'sanction')}
@@ -513,7 +517,8 @@ function viewEconomy() {
         const out = rows.filter((r) => r.amount < 0).reduce((a, r) => a + Number(r.amount), 0);
         return [d, `<span class="good">${fmt(inn)}</span>`, `<span class="bad">${fmt(-out)}</span>`, fmt(inn + out)];
       }),
-    })}</section>`;
+    })}</section>
+    ${kingdoms.ledgerView()}`;
 }
 
 // ---- Chat moderation: reports first, each with an inline review of the sender, so a moderator
@@ -724,7 +729,7 @@ async function load(tab = st.tab) {
     }
     if (tab === 'world') st.world = await call('world');
     if (tab === 'hunts') st.hunts = (await call('hunts')).hunts;
-    if (tab === 'economy') { st.economy = await call('economy'); if (!st.stats) st.stats = await call('stats'); }
+    if (tab === 'economy') { kingdoms.loadLedger(); st.economy = await call('economy'); if (!st.stats) st.stats = await call('stats'); }
   } catch (e) { toast(e.message, true); }
   render();
 }
