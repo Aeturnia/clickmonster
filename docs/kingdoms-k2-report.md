@@ -567,7 +567,7 @@ The review accepted the economy's architecture, the settlement model, the persis
 
 **The server's clock.** The game function settles the Kingdom at the request's time, so a reply's `char.kingdom.clock` is the server's clock then. The view keeps the offset from the device's (`noteServerClock()`, from fresh replies only, reset with the Kingdom's state), and every construction time uses it. **Device clocks are never used alone.**
 
-**When a construction's finish comes:** while one is under way, the view is redrawn each second (its countdown), and at the finish **one quiet read** of the hero is made: once per construction, numbered, for this sign-in only, never while another request is on its way. It holds nothing. Its answer is used only if no newer hero arrived. If it fails, the view says "Finishing…" until the next answer, and it isn't retried.
+**When a construction's finish comes:** while one is under way, its countdown and progress bar are **updated in place each second** (`updateCountdowns()`: their text and value only), so the view's markup doesn't change and nothing is rebuilt. Its scroll, focus and nodes stay, and no Kingdom read is sent by the tick. At the finish, **one quiet read** of the hero is made: once per construction, numbered, for this sign-in only, never while another request is on its way. It holds nothing. Its answer is used only if no newer hero arrived. If it fails, the view says "Finishing…" until the next answer, and it isn't retried.
 
 **The Hero tab's summary:** the stock, the levels, and any construction with when it finishes, inside the Kingdom Lands or out. **No Cancel** (question 5).
 
@@ -583,7 +583,7 @@ The review accepted the economy's architecture, the settlement model, the persis
 |---|---|
 | **The server's time from `char.kingdom.clock`** | No change to either function (K2-3 is client-only). Settlement sets the clock to the request's time, so a fresh reply carries the server's clock. **Its limits:** under a clock that runs back (Q6) the stored clock is ahead of the server's, so a countdown may read a little long; a malformed Kingdom's clock isn't used (no economy view) |
 | **The finish read is its own quiet read,** not `resyncHero()` | `resyncHero()` is the refusal path: it holds the screen and withholds Claim and Release. A finish is expected, not a refusal |
-| **The view redraws each second while a construction is under way** | Its countdown, and the finish read on time. Only then: otherwise the tick redraws only when HP regenerates, as before |
+| **The countdown is updated in place each second,** never by a redraw | A redraw each second (the first version) rebuilt the whole sheet each second, because the countdown changed its markup: its scroll, its focus and the node under a press could all be lost, against Phases 1–4's focus rule. The countdown and progress bar are drawn empty and filled in place, so the markup stays the same; the tick also checks for the finish read. Only while a construction is under way |
 | **Release withheld during a construction,** with the reason | The server refuses it (question 11); offering it would only produce an error |
 | **"Storage is full" stays in the log;** the card lists only what was gathered | The card lists rewards; a full store is a note |
 
@@ -599,8 +599,10 @@ The review accepted the economy's architecture, the settlement model, the persis
 | **Account isolation:** a late answer can't affect another signed-in hero | K5-6 |
 | **The clock shown is the server's** | K5-7 (the device's clock 3 hours ahead, and 3 hours behind) |
 | A construction finishes at its server time, signed in, once | K5-8; K5-15 (a failed finish read isn't retried) |
+| **The view isn't rebuilt each second** while a construction counts down: its nodes, focus and scroll stay, and no read is sent | K5-16 (it failed on the first version, which redrew each second) |
+| **The fake backend's own plot check**, not an injected refusal | K5-17 |
 | The Hero tab's summary, with no Cancel | K5-9 (in the Kingdom Lands and out) |
-| The battle: the material on the outcome card, not repeated by the round | K5-10 |
+| The battle: the material on the outcome card, not repeated by the round, **announced to screen readers once** | K5-10 |
 | `KINGDOM_ECONOMY` off: the view says so, nothing economic is sent, no summary | K5-11 |
 | A malformed Kingdom: no building, cancelling or releasing | K5-12 |
 | Cancel's identity is what was on screen when it was pressed, not what is there after the question | K5-14 |
@@ -608,7 +610,7 @@ The review accepted the economy's architecture, the settlement model, the persis
 
 ### 3.4 Evidence (local, the owner's laptop, 2026-11-30)
 
-- **The browser suite,** three times, one run at a time: **386 of 386** (371, plus the 15 K2-3 tests).
+- **The browser suite,** three times, one run at a time: **388 of 388** (371, plus the 17 K2-3 tests). The first three runs, before K5-16 and K5-17, were 386 of 386 each.
 - **The engine suite,** three times: **156 of 156** (unchanged).
 - **`npm run test:db` wasn't run locally:** K2-3 changes nothing the functions import (`public/js/engine`, `public/js/data`) or the database. CI's database job runs it.
 - **Screens and axe, before and after:** the management sheet and the Hero tab, full page, at 320, 390, 768, 1024 and 1440, from `402ea09` (K-1's sheet) and from this branch, with a Kingdom mid-construction. **axe: 0 violations of any impact, at every width, before and after;** no horizontal scroll. Kept with the local evidence (`Documents/monstra-regna-evidence/k2-3-2026-11-30/`, `before/` and `after/`).
@@ -625,6 +627,11 @@ The review accepted the economy's architecture, the settlement model, the persis
   | G7: the finish read on every redraw, not once | **K5-15.** It survived K5-8: there the first read finishes the construction, so there's nothing to read again. K5-15 makes the read fail, and shows it isn't retried |
 
   - **A first run was stopped for low memory** in the middle of G5, which left its mutation in `kingdom-ui.js`. The file was restored from the last commit byte for byte before anything else ran, and the working tree checked clean.
+- **Before the PR, the advisor's last check found two gaps,** fixed and tested:
+  - **the sheet was rebuilt every second** while a construction counted down (the countdown changed its markup). **K5-16 failed on that code:** a button's node was replaced. The countdown is now filled in place (3.1, 3.2);
+  - **the fake backend's plot check** was never reached by a test (K5-4 injects its refusal). K5-17 changes the plot's instance behind the view.
+
+  **Also checked:** the material is announced to screen readers exactly once, through the log's new lines (K5-10). No change was needed.
 - **The first versions of three tests** expected spaces the markup didn't have ("Ore13of 100"). **The markup now has them,** because a screen reader reads the text as it is.
 
 ### 3.5 Not done in K2-3, and limits
