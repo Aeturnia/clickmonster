@@ -6,7 +6,7 @@
 //     v9 (or v8) it is shown disabled and never sent.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { setup, signIn, settle, FakeBackend, makeHero, axe, ADMIN_CHAT, ADMIN_REPORTS } from './harness.mjs';
+import { setup, signIn, settle, FakeBackend, makeHero, axe, kingdomsOn, economyOn, ADMIN_CHAT, ADMIN_REPORTS } from './harness.mjs';
 
 let env;
 before(async () => { env = await setup(); });
@@ -40,6 +40,25 @@ test('K2-E1 the players\' banner leaves out the Kingdom material while the econo
     assert.doesNotMatch(text, /Kingdom materials|Essence/, `${w}px: no material multiplier, and no event with nothing else to show`);
     await done(ctx);
   }
+});
+
+test('K2-E6 K2-ENG01: with the economy open, the banner shows a materials multiplier of 0', async () => {
+  const worldEvents = [
+    { id: 'ev-1', name: 'Dry Spell', until: inHours(2), materials: 0 },
+    { id: 'ev-2', name: 'Harvest Moon', until: inHours(26), xp: 2, materials: 0, gold: 0 },
+  ];
+  const backend = new FakeBackend({ hero: makeHero({ y: 4 }), worldEvents, kingdoms: {} });
+  const ctx = await env.page({ backend, viewport: { width: 1440, height: 900 }, mobile: false });
+  await kingdomsOn(ctx.page);
+  await economyOn(ctx.page);
+  await signIn(ctx.page, env.url, 'player');
+  await ctx.page.waitForSelector('[data-a="move"]', { timeout: 15000 });
+  await settle(ctx.page);
+  await ctx.page.waitForFunction(() => /Dry Spell/.test(document.getElementById('summary').textContent));
+  const items = await ctx.page.evaluate(() => [...document.querySelectorAll('#summary li.event')].map((li) => li.textContent.replace(/\s+/g, ' ').trim()));
+  assert.match(items[0], /^Dry Spell: Kingdom materials x0\./, 'an event that turns the material off is shown');
+  assert.match(items[1], /^Harvest Moon: Experience x2, Kingdom materials x0\./, 'gold x0 still changes nothing, and is not shown');
+  await done(ctx);
 });
 
 // ------------------------------------------------------------------ the console's multipliers

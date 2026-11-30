@@ -174,6 +174,19 @@ export async function kingdomsOn(page) {
   });
 }
 
+// Kingdoms K2-2: open the Kingdom economy in the browser too, by serving public/js/data/kingdom-economy.js
+// with its test configuration in force. Pair it with kingdomsOn(page): the economy opens only with
+// Kingdoms open.
+export async function economyOn(page) {
+  await page.route('**/js/data/kingdom-economy.js', async (route) => {
+    const res = await route.fetch();
+    const text = await res.text();
+    const from = 'let current = SHIPPED_ECONOMY;';
+    if (!text.includes(from)) throw new Error(`kingdom-economy.js has no "${from}" to turn on`);
+    await route.fulfill({ response: res, body: text.replace(from, 'let current = TEST_ECONOMY;') });
+  });
+}
+
 export async function recoveryRequestsOn(page) {
   await page.route('**/js/entry.js', async (route) => {
     const res = await route.fetch();

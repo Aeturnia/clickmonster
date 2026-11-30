@@ -540,3 +540,94 @@ test('KE-20 Q6: under a clock that runs back, an admin correction applies at the
   assert.deepEqual([k.stock.ore, k.levels.farm, k.rem.ore], [40, 1, stored.rem.ore], 'corrected as of the stored clock, with nothing produced');
   assert.deepEqual(diff(before, await resourceLedger()), { 'admin_correction:ore': { amount: 33, count: 1 } }, 'only the correction: no production for the run-back');
 });
+
+// ------------------------------------------------------------ the review's corrections (report 2.7)
+test('KE-21 K2-ENG01: a materials multiplier of 0, set by staff, stops the material dropping', { skip: SKIP }, async () => {
+  await owner('e6', 34, econ());
+  const set = await staffCall('setBase', { base: { materials: 0 } });
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  try {
+    await setHero('e6', (c) => { c.loc = { zone: 'ashford', x: 2, y: 2 }; c.hp = 5000; c.battle = null; c.lastActionAt = 0; c.level = Math.max(c.level, 10); });
+    let won = null;
+    for (let tries = 0; tries < 10 && !won; tries++) {
+      assert.equal((await game('e6', 'fight', { monsterId: 'ashford:field-rat' })).status, 200);
+      for (let i = 0; i < 40; i++) {
+        const hit = await game('e6', 'melee');
+        if (hit.body.char?.battle?.over) { won = hit.body.char; break; }
+      }
+    }
+    assert.equal(won?.battle.over, 'victory');
+    assert.equal(won.battle.rewards.material, undefined, 'no material, though the test economy\'s chance is 1');
+    assert.equal((await heroRow('e6')).data.kingdom.stock.material, 0);
+  } finally {
+    const back = await staffCall('setBase', { base: { materials: 1 } });
+    assert.equal(back.status, 200);
+  }
+});
+
+test('KE-22 a stale cancel can\'t act on replacement state: after a release and reclaim, the old cancel is plot_changed', { skip: SKIP }, async () => {
+  const oldPlot = await owner('e5', 35, econ({ stock: { material: 10 } }));
+  assert.equal((await game('e5', 'kingdomStart', { plotId: oldPlot, building: 'mine', fromLevel: 0, rev: 0 })).status, 200);
+  const oldId = (await heroRow('e5')).data.kingdom.construction.id; // the cancel the player confirmed
+  assert.equal((await game('e5', 'kingdomCancel', { plotId: oldPlot, constructionId: oldId })).status, 200);
+  assert.equal((await game('e5', 'kingdomRelease', { plotId: oldPlot })).status, 200);
+  const [x, y] = P(36);
+  await clearPlots(P(36));
+  assert.equal((await game('e5', 'kingdomClaim', { x, y })).status, 200);
+  const newPlot = (await plotOf('e5')).id;
+  await setHero('e5', (c) => { c.kingdom.stock = { ore: 0, food: 0, wood: 0, material: 10 }; c.kingdom.levels = { mine: 0, farm: 0, woodcutter: 0, storehouse: 0 }; c.kingdom.rem = { ore: 0, food: 0, wood: 0 }; c.kingdom.clock = Date.now(); c.kingdom.construction = null; c.kingdom.rev = 0; c.lastActionAt = 0; });
+  assert.equal((await game('e5', 'kingdomStart', { plotId: newPlot, building: 'mine', fromLevel: 0, rev: 0 })).status, 200);
+  const before = await heroRow('e5');
+  const stale = await game('e5', 'kingdomCancel', { plotId: oldPlot, constructionId: oldId });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.reason, 'plot_changed');
+  const wrongConstruction = await game('e5', 'kingdomCancel', { plotId: newPlot, constructionId: oldId });
+  assert.equal(wrongConstruction.status, 409);
+  assert.equal(wrongConstruction.body.reason, 'kingdom_changed');
+  const after = await heroRow('e5');
+  assert.equal(after.version, before.version, 'nothing saved');
+  assert.deepEqual(after.data.kingdom.construction, before.data.kingdom.construction, 'the new construction is untouched');
+});
+
+test('KE-23 K2-ENG03: a malformed Kingdom is kept exactly as stored through ordinary play; every economic change is refused', { skip: SKIP }, async () => {
+  const plotId = await owner('e1', 37, econ({ levels: { mine: 1 }, stock: { ore: 4, material: 6 } }, 30_000));
+  // A construction due before the settled clock and still pending: what the lifecycle never stores.
+  await setHero('e1', (c) => {
+    c.kingdom.construction = { id: '11111111-2222-4333-8444-555555555555', building: 'farm', toLevel: 1, startedAt: c.kingdom.clock - 9000, finishAt: c.kingdom.clock - 1000, paid: COST.farm[1] };
+  });
+  const stored = (await heroRow('e1')).data.kingdom;
+  const before = await resourceLedger();
+  // Ordinary play goes on, and preserves it: an action, a read, and a fight won outside the Kingdom.
+  assert.equal((await game('e1', 'dismiss')).status, 200);
+  assert.deepEqual((await game('e1', 'state')).body.char.kingdom, stored, 'the reply shows it as stored');
+  assert.deepEqual((await heroRow('e1')).data.kingdom, stored, 'saved exactly as it was: not settled, not finished');
+  // Every economic change is refused, and nothing changes.
+  for (const [action, args] of [
+    ['kingdomStart', { plotId, building: 'mine', fromLevel: 1, rev: 0 }],
+    ['kingdomCancel', { plotId, constructionId: stored.construction.id }],
+    ['kingdomRelease', { plotId }],
+  ]) {
+    const res = await game('e1', action, args);
+    assert.equal(res.status, 400, `${action}: ${JSON.stringify(res.body)}`);
+    assert.match(res.body.error, /need a staff member’s attention/, action);
+  }
+  const fix = await staffCall('update', { id: users.e1.charId, patch: { kingdom: { stock: { ore: 50 } } } });
+  assert.equal(fix.status, 409);
+  assert.match(fix.body.error, /need a staff member’s attention/);
+  const [x, y] = P(37);
+  const rec = await staffCall('kingdomPlot', { x, y });
+  assert.equal(rec.body.economy.malformed, 'construction', 'staff see it as malformed');
+  await setHero('e1', (c) => { c.loc = { zone: 'ashford', x: 2, y: 2 }; c.hp = 5000; c.battle = null; c.lastActionAt = 0; c.level = Math.max(c.level, 10); });
+  let won = null;
+  for (let tries = 0; tries < 10 && !won; tries++) {
+    assert.equal((await game('e1', 'fight', { monsterId: 'ashford:field-rat' })).status, 200);
+    for (let i = 0; i < 40; i++) {
+      const hit = await game('e1', 'melee');
+      if (hit.body.char?.battle?.over) { won = hit.body.char; break; }
+    }
+  }
+  assert.equal(won?.battle.over, 'victory', 'a fight is won as usual');
+  assert.equal(won.battle.rewards.material, undefined, 'with no material');
+  assert.deepEqual((await heroRow('e1')).data.kingdom, stored, 'still exactly as stored');
+  assert.deepEqual(diff(before, await resourceLedger()), {}, 'nothing recorded');
+});

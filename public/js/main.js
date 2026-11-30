@@ -405,7 +405,11 @@ function viewNav() {
 // quest, world events and world-boss hunts. One line when there is nothing to show.
 // The multipliers an event changes, as players see them. The Kingdom material's is left out while the
 // economy is closed (Kingdoms K-2, Q7; plan 2.9), so the banner never promises what can't happen.
-const shownMults = (e) => MULT_KEYS.filter((k) => e[k] && e[k] !== 1 && (k !== 'materials' || economyOpen()));
+// The other multipliers read 0 as 1 (world-config.js), so a 0 changes nothing and isn't shown; the
+// material's reads 0 as 0, so while the economy is open a 0 is shown (K2-ENG01).
+const shownMults = (e) => MULT_KEYS.filter((k) => (k === 'materials'
+  ? economyOpen() && typeof e[k] === 'number' && e[k] !== 1
+  : e[k] && e[k] !== 1));
 const shownEvents = () => activeEvents().filter((e) => shownMults(e).length);
 function eventLine(e) {
   const bits = shownMults(e).map((k) => `${MULT_LABEL[k]} x${e[k]}`).join(', ');

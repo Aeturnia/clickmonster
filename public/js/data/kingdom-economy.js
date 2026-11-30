@@ -162,13 +162,15 @@ export function validateEconomy(p) {
   // needs must be both obtainable (a drop chance above 0 somewhere) and keepable (within its cap).
   const chances = Array.isArray(p.MATERIAL_CHANCE) ? p.MATERIAL_CHANCE.slice(1) : [p.MATERIAL_CHANCE];
   const obtainable = chances.some((c) => c > 0);
+  // K2-ENG02: and that building must produce something at its first level.
   const entry = Object.keys(PRODUCES).some((k) => {
+    if (!(p.OUTPUT[k][1] > 0)) return false;
     const c = p.BUILD_COST[k][1];
     if (c.ore || c.food || c.wood) return false;
     if (!c.material) return true;
     return obtainable && (p.MATERIAL_CAP === UNLIMITED || c.material <= p.MATERIAL_CAP);
   });
-  if (!entry) problems.push('No producing building can be built from nothing: its first level must cost only gold and the material, with the material obtainable and within its cap.');
+  if (!entry) problems.push('No producing building can be built from nothing: its first level must produce something, and cost only gold and the material, with the material obtainable and within its cap.');
   return problems;
 }
 

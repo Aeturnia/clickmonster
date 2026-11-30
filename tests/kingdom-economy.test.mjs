@@ -108,6 +108,10 @@ test('Q4: the bootstrap check needs a first building payable from nothing, with 
   assert.match(validateEconomy(unkeepable).join(), /within its cap/, 'the material needed is above its cap');
   const unobtainable = params((p) => { p.MATERIAL_CHANCE = 0; for (const k of ['farm', 'woodcutter']) p.BUILD_COST[k][1].ore = 5; });
   assert.match(validateEconomy(unobtainable).join(), /obtainable/, 'the material never drops');
+  const nothingMade = params((p) => { for (const k of ['mine', 'farm', 'woodcutter']) p.OUTPUT[k][1] = 0; });
+  assert.match(validateEconomy(nothingMade).join(), /must produce something/, 'K2-ENG02: an affordable first building that makes nothing');
+  const onlyMineMakes = params((p) => { p.OUTPUT.mine[1] = 0; for (const k of ['farm', 'woodcutter']) p.BUILD_COST[k][1].ore = 5; });
+  assert.match(validateEconomy(onlyMineMakes).join(), /must produce something/, 'K2-ENG02: the only affordable one makes nothing');
   const goldOnly = params((p) => { p.MATERIAL_CHANCE = 0; p.BUILD_COST.mine[1].material = 0; });
   assert.deepEqual(validateEconomy(goldOnly), [], 'a first level costing only gold needs no material');
   const unlimitedCap = params((p) => { p.MATERIAL_CAP = UNLIMITED; p.BUILD_COST.mine[1].material = 10_000; });
@@ -115,6 +119,23 @@ test('Q4: the bootstrap check needs a first building payable from nothing, with 
 });
 
 // ------------------------------------------------------------------ the state (plan 2.2, Q3)
+test('K2-ENG03: only a real K-1 Kingdom reads as empty; any other shape is refused', () => {
+  for (const [name, k] of Object.entries({
+    'an array': [{ x: 1, y: 1 }],
+    'no plot': { claimedAt: 1 },
+    'a plot as an array': { plot: [1, 1], claimedAt: 1 },
+    'a fractional plot': { plot: { x: 1.5, y: 1 }, claimedAt: 1 },
+    'a plot with an extra key': { plot: { x: 1, y: 1, z: 1 }, claimedAt: 1 },
+    'a claim time that isn\'t a number': { plot: { x: 1, y: 1 }, claimedAt: '1' },
+    'an unknown field': { plot: { x: 1, y: 1 }, claimedAt: 1, gold: 5 },
+  })) {
+    assert.ok(readEconomy(k).malformed, `${name}: refused`);
+    const before = clone(k);
+    assert.ok(settle(k, T0, TEST_ECONOMY).malformed, `${name}: not settled`);
+    assert.deepEqual(k, before, `${name}: unchanged`);
+  }
+});
+
 test('Q3: a K-1 Kingdom reads as empty; its first settlement starts its clock and owes nothing', () => {
   const k = { plot: { x: 2, y: 2 }, claimedAt: 5 };
   const read = readEconomy(k);
@@ -142,6 +163,18 @@ test('Q3: a partial or malformed K-2 state is refused, never repaired', () => {
     'a construction with a bad id': (k) => { k.construction = { id: 'x', building: 'mine', toLevel: 1, startedAt: T0, finishAt: T0 + 1, paid: { gold: 1, ore: 0, food: 0, wood: 0, material: 0 } }; },
     'a construction finishing before it started': (k) => { k.construction = { id: ID, building: 'mine', toLevel: 1, startedAt: T0, finishAt: T0 - 1, paid: { gold: 1, ore: 0, food: 0, wood: 0, material: 0 } }; },
     'a construction without what was paid': (k) => { k.construction = { id: ID, building: 'mine', toLevel: 1, startedAt: T0, finishAt: T0 + 1 }; },
+    // K2-ENG03: against the settled clock, and of no duration.
+    'a construction started after the settled clock': (k) => { k.construction = { id: ID, building: 'farm', toLevel: 1, startedAt: T0 + 1, finishAt: T0 + 9, paid: { gold: 1, ore: 0, food: 0, wood: 0, material: 0 } }; },
+    'a construction due at the settled clock, still pending': (k) => { k.construction = { id: ID, building: 'farm', toLevel: 1, startedAt: T0 - 9, finishAt: T0, paid: { gold: 1, ore: 0, food: 0, wood: 0, material: 0 } }; },
+    'a construction due before the settled clock, still pending': (k) => { k.construction = { id: ID, building: 'farm', toLevel: 1, startedAt: T0 - 9, finishAt: T0 - 1, paid: { gold: 1, ore: 0, food: 0, wood: 0, material: 0 } }; },
+    'a construction of no duration': (k) => { k.construction = { id: ID, building: 'farm', toLevel: 1, startedAt: T0, finishAt: T0, paid: { gold: 1, ore: 0, food: 0, wood: 0, material: 0 } }; },
+    // K2-ENG04: no room for the construction's finish to raise the revision.
+    'a construction pending at the last revision': (k) => { k.rev = Number.MAX_SAFE_INTEGER; k.construction = { id: ID, building: 'farm', toLevel: 1, startedAt: T0, finishAt: T0 + 9, paid: { gold: 1, ore: 0, food: 0, wood: 0, material: 0 } }; },
+    // K2-ENG03: an ownership structure that isn't K-1's.
+    'a plot that isn\'t a plot': (k) => { k.plot = [3, 4]; },
+    'a plot off the map': (k) => { k.plot = { x: 0, y: 4 }; },
+    'no claim time': (k) => { delete k.claimedAt; },
+    'an unknown field': (k) => { k.extra = 1; },
   };
   for (const [name, change] of Object.entries(cases)) {
     const k = kingdom({ stock: { ore: 10 }, levels: { mine: 1 } });
@@ -272,7 +305,7 @@ test('path independence: 600 random splits, with caps, unlimited caps and constr
     let construction = null;
     if (rng() < 0.6) {
       const building = ['mine', 'farm', 'woodcutter', 'storehouse'][int(0, 3)];
-      const finishAt = T0 + int(0, span + 10 * H);
+      const finishAt = T0 + int(1, span + 10 * H);
       construction = { id: ID, building, toLevel: levels[building] + 1, startedAt: T0 - 1, finishAt, paid: { gold: 1, ore: 0, food: 0, wood: 0, material: 0 } };
     }
     const start = kingdom({ levels, construction, stock: { ore: int(0, 300), food: int(0, 300), wood: int(0, 3) }, rem: { ore: int(0, H - 1), food: int(0, H - 1), wood: int(0, H - 1) } });
@@ -339,6 +372,33 @@ test('a doubled start starts once and charges once', () => {
   assert.equal(k.construction.id, ID);
 });
 
+test('K2-ENG04: the revision never passes the safe range; a start without room for it is refused, changing nothing', () => {
+  const MAX = Number.MAX_SAFE_INTEGER;
+  // No room for the start and the finish: refused, nothing charged.
+  for (const rev of [MAX, MAX - 1]) {
+    const char = hero(kingdom({ stock: { material: 5 }, rev }), 1000);
+    const before = clone(char);
+    assert.throws(() => startConstruction(char, { building: 'mine', fromLevel: 0, rev }, T0, TEST_ECONOMY, ID), (e) => e.message === KINGDOM_MALFORMED);
+    assert.deepEqual(char, before, `rev ${rev}: nothing charged or changed`);
+  }
+  // Room for both: the start, then the finish, end exactly at the largest safe integer.
+  const k = kingdom({ stock: { material: 5 }, rev: MAX - 2 });
+  const char = hero(k, 1000);
+  startConstruction(char, { building: 'mine', fromLevel: 0, rev: MAX - 2 }, T0, TEST_ECONOMY, ID);
+  assert.equal(k.rev, MAX - 1);
+  assert.equal(readEconomy(k, 3).malformed, undefined, 'still well formed');
+  settle(k, k.construction.finishAt, TEST_ECONOMY);
+  assert.equal(k.rev, MAX);
+  assert.ok(Number.isSafeInteger(k.rev));
+  // Or the cancel, likewise.
+  const k2 = kingdom({ stock: { material: 5 }, rev: MAX - 2 });
+  const c2 = hero(k2, 1000);
+  startConstruction(c2, { building: 'mine', fromLevel: 0, rev: MAX - 2 }, T0, TEST_ECONOMY, ID);
+  cancelConstruction(c2, { constructionId: ID }, T0 + 1, TEST_ECONOMY);
+  assert.equal(k2.rev, MAX);
+  assert.deepEqual([c2.gold, k2.stock.material], [1000, 5]);
+});
+
 test('K2-B02a: a delayed duplicate of a start, after that construction was cancelled, is refused and charges nothing', () => {
   const k = kingdom({ stock: { material: 10 } });
   const char = hero(k, 1000);
@@ -388,9 +448,13 @@ test('Q6: under a clock that runs back, a start and a cancel apply at the stored
   startConstruction(char, { building: 'mine', fromLevel: 0, rev: 0 }, T0 - 5000, TEST_ECONOMY, ID);
   assert.equal(k.construction.startedAt, T0, 'started at the clock, not 5 seconds before it');
   assert.equal(k.construction.finishAt, T0 + 60_000);
-  // A construction whose finish is at the clock has finished, even if the request's time is earlier.
-  const k2 = kingdom({ construction: { id: ID, building: 'mine', toLevel: 1, startedAt: T0 - 60_000, finishAt: T0, paid: { gold: 50, ore: 0, food: 0, wood: 0, material: 2 } } }, T0);
-  assert.throws(() => cancelConstruction(hero(k2), { constructionId: ID }, T0 - 5000, TEST_ECONOMY), /already finished/);
+  // A cancel whose request time is before the clock applies at the clock: the construction is still
+  // under way there, so it is cancelled, refunded once, and the revision rises.
+  const k2 = kingdom({ construction: { id: ID, building: 'mine', toLevel: 1, startedAt: T0 - 60_000, finishAt: T0 + 10_000, paid: { gold: 50, ore: 0, food: 0, wood: 0, material: 2 } }, rev: 4 }, T0);
+  const c2 = hero(k2, 100);
+  settle(k2, T0 - 5000, TEST_ECONOMY);
+  cancelConstruction(c2, { constructionId: ID }, T0 - 5000, TEST_ECONOMY);
+  assert.deepEqual([c2.gold, k2.stock.material, k2.construction, k2.rev, k2.clock], [150, 2, null, 5, T0]);
 });
 
 test('a refund that would take a total past the safe range is refused, changing nothing', () => {
@@ -566,4 +630,37 @@ test("non-owners' fights match the engine before K2-2 draw for draw, with the ec
       assert.deepEqual([c.gems, c.inventory.map((i) => i.base)], [{}, ['sword_1', 'body_1']]);
     }
   }
+});
+
+// ------------------------------------------------------------------ K2-ENG01: a materials multiplier of 0
+test('K2-ENG01: a materials multiplier of 0 means 0, in the base settings and in events; the others read 0 as 1, as before', async () => {
+  const { mult } = await import('../public/js/engine/world-config.js');
+  const soon = new Date(Date.now() + H).toISOString();
+  setWorld({ base: { materials: 0 } });
+  assert.equal(mult('materials'), 0, 'base 0');
+  setWorld({ base: { materials: 0.5 }, events: [{ until: soon, materials: 0 }] });
+  assert.equal(mult('materials'), 0, 'an event of 0');
+  setWorld({ base: { materials: 2 }, events: [{ until: soon, materials: 0.5 }] });
+  assert.equal(mult('materials'), 1, '2 x 0.5');
+  for (const missing of [undefined, null, '', 'x']) {
+    setWorld({ base: { materials: missing } });
+    assert.equal(mult('materials'), 1, `${JSON.stringify(missing)} reads as 1`);
+  }
+  setWorld({ base: { xp: 0, gold: 0, drop: 0, elite: 0, mastery: 0 } });
+  for (const k of ['xp', 'gold', 'drop', 'elite', 'mastery']) assert.equal(mult(k), 1, `${k}: 0 still reads as 1 (unchanged; tracked separately)`);
+});
+
+test('K2-ENG01: with the materials multiplier at 0, an owner\'s kill drops no material', () => {
+  setKingdomConfig(TEST_CONFIG); setEconomyConfig(TEST_ECONOMY); // a chance of 1
+  setWorld({ base: { materials: 0 } });
+  for (const seed of [1, 2, 3]) {
+    const owner = fighter(true);
+    fightToVictory(owner, seed);
+    assert.equal(owner.kingdom.stock.material, 0, `seed ${seed}`);
+    assert.equal(owner.battle.rewards.material, undefined);
+  }
+  setWorld({ base: { materials: 1 }, events: [{ until: new Date(Date.now() + H).toISOString(), materials: 0 }] });
+  const owner = fighter(true);
+  fightToVictory(owner, 4);
+  assert.equal(owner.kingdom.stock.material, 0, 'an event of 0 too');
 });
