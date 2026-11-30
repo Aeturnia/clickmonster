@@ -2194,7 +2194,9 @@ setInterval(() => {
   if (!char) return;
   const before = char.hp;
   applyRegen(char);
-  if (char.hp !== before) render();
+  // K2-3: while a construction is under way, its countdown is redrawn each second, and its finish
+  // brings the one quiet read (readFinishedConstruction()).
+  if (char.hp !== before || (economyOpen() && char.kingdom?.construction)) render();
 }, 1000);
 
 setInterval(() => { if (document.visibilityState === 'visible') refreshPlayers(); }, 15000);

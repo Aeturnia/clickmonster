@@ -263,7 +263,7 @@ function economyPanel({ char, k, esc, btn, fmt, plotId }) {
   const stock = RESOURCES.map((r) => {
     const cap = storageCap(econ, r, s.levels.storehouse);
     const full = s.stock[r] >= cap;
-    return `<li><span>${RESOURCE_NAME[r]}</span><b class="num">${fmt(s.stock[r])}</b><span class="muted">of ${capText(cap, fmt)}${full && r !== 'material' ? ', full: paused' : full ? ', full' : ''}</span></li>`;
+    return `<li><span>${RESOURCE_NAME[r]}</span> <b class="num">${fmt(s.stock[r])}</b> <span class="muted">of ${capText(cap, fmt)}${full && r !== 'material' ? ', full: paused' : full ? ', full' : ''}</span></li>`;
   }).join('');
   const buildings = BUILDINGS.map((b) => {
     const level = s.levels[b];
@@ -331,7 +331,7 @@ export function cancelQuestion(c, fmt) {
   return {
     title: `Cancel the ${BUILDING_NAME[c.building]}’s construction?`,
     points: [`Everything it cost is refunded: ${costText(c.paid, fmt)}.`, 'The building stays at its current level.'],
-    confirm: 'Cancel and refund', cancel: 'Keep building',
+    confirm: 'Cancel and refund', cancel: 'Keep building', tone: 'normal',
   };
 }
 
