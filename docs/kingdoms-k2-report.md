@@ -540,3 +540,96 @@ The review accepted the economy's architecture, the settlement model, the persis
 - **`npm run test:db`, both switches open,** after a reset: pgTAP **360 of 360**; API tests **111 passed**, 7 opt-in skipped. KE-20 to KE-23 passed. **KE-20's first local run** (it had been shown only in CI, 2.4).
 - **The browser suite:** three times, with the stack stopped: **371 of 371** (370, plus K2-E6).
 - **Not run again:** the economy-closed and both-closed runs. The corrections change nothing they check: the new API tests are skipped there, as all the economy's open-state tests are.
+
+## 3. K2-3: the player's interface (authorized by the owner, 2026-11-30)
+
+**Status: at its review gate.** The owner authorized K2-3 on the verified merge of K2-2 ("Following successful merge and green CI the K2-3 is authorized"). `main`'s CI run 46413885148 passed on the merge, `402ea09`.
+- **The client only:** the browser's views and requests. The `game` and `admin` functions, the engine's rules and the database are unchanged.
+- **Dormant:** the economy is closed as shipped, so players see "The Kingdom's economy isn't open yet." in the management view, and nothing else of it. With the economy closed, the views send nothing economic.
+- **The names are final** (OD-4, the owner, 2026-11-30): **Ore, Food, Wood and Essence.**
+- **Not authorized:** K2-4 and K2-5, any production step, activation and balancing values. Kingdoms stay closed.
+
+### 3.1 What it adds (plan 2.7)
+
+**The management view** (`kingdom-ui.js`, `sheetKingdom()`, in the existing sheet):
+- **The stock,** each resource with its cap ("no limit" for `'unlimited'`), and when it's full, that production is paused.
+- **The four buildings:** the level; what it makes an hour (the storehouse: what it holds); and the next level's cost and time.
+- **Build or Upgrade, with the price on the button,** tier 4, no dialog ("Build for 60 gold, 10 Ore"; "Upgrade to level 2 for 100 gold, 20 Ore, 10 Wood, 4 Essence"). Unavailable, with the reason, during a construction, at the highest level, or short of something ("You need 7 more Ore.").
+- **The construction under way:** the building and its level, when it finishes by the server's clock, a progress bar, and **Cancel**, tier 3: a normal question ("Cancel the Mine's construction? Everything it cost is refunded: …"), focus on its confirm button. It refunds in full and loses nothing.
+- **Release is withheld while a construction is under way** ("Cancel the construction first."; question 11): the server refuses it. Its copy says the stock and buildings go too.
+- **A malformed Kingdom:** the view says its records need a staff member's attention, and offers no building, cancelling or releasing.
+
+**The identities through the confirmation** (K2-B02, K2-B02a). A button carries what the player saw, read when it's pressed: the ownership instance (`data-plot`, the hero's own plot row, loaded and checked as for Release), and the level and revision (`data-from`, `data-rev`), or the construction's id (`data-construction`). Cancel reads them before its question opens. **Their keys stay `kbuild` or `kcancel` and the building,** so a pending press survives redraws (the plan's `kingdom:<building>:<op>`).
+
+**A refusal** as `kingdom_changed` or `plot_changed` (or K-1's) reads the hero again through `resyncHero()`, holding the screen, and sends nothing more (K1-UI01's path, extended to `kingdomStart` and `kingdomCancel`). The player looks, and presses again.
+
+**Account isolation:** every request records `gameGen`, and an answer for another sign-in is dropped, as K1-3's.
+
+**The server's clock.** The game function settles the Kingdom at the request's time, so a reply's `char.kingdom.clock` is the server's clock then. The view keeps the offset from the device's (`noteServerClock()`, from fresh replies only, reset with the Kingdom's state), and every construction time uses it. **Device clocks are never used alone.**
+
+**When a construction's finish comes:** while one is under way, the view is redrawn each second (its countdown), and at the finish **one quiet read** of the hero is made: once per construction, numbered, for this sign-in only, never while another request is on its way. It holds nothing. Its answer is used only if no newer hero arrived. If it fails, the view says "Finishing…" until the next answer, and it isn't retried.
+
+**The Hero tab's summary:** the stock, the levels, and any construction with when it finishes, inside the Kingdom Lands or out. **No Cancel** (question 5).
+
+**The battle:** the engine's material line (K2-2) is listed on the outcome card ("Gathered 2 Essence"), as a gem is, and the round doesn't repeat it (`cardLine()`). A line that says the storage is full stays in the log.
+
+**The banner** (K2-2's guard) is unchanged.
+
+**The fake backend** (`tests/ui/harness.mjs`) mirrors `game`: `new FakeBackend({ kingdoms, economy: true })` opens the economy on its test values, per request; settles on `state` and every action; runs start and cancel through the engine, with the plot check (`plot_changed`) and `kingdom_changed` as a 409 with its reason.
+
+### 3.2 Decisions made in K2-3, for the review
+
+| Decision | Why |
+|---|---|
+| **The server's time from `char.kingdom.clock`** | No change to either function (K2-3 is client-only). Settlement sets the clock to the request's time, so a fresh reply carries the server's clock. **Its limits:** under a clock that runs back (Q6) the stored clock is ahead of the server's, so a countdown may read a little long; a malformed Kingdom's clock isn't used (no economy view) |
+| **The finish read is its own quiet read,** not `resyncHero()` | `resyncHero()` is the refusal path: it holds the screen and withholds Claim and Release. A finish is expected, not a refusal |
+| **The view redraws each second while a construction is under way** | Its countdown, and the finish read on time. Only then: otherwise the tick redraws only when HP regenerates, as before |
+| **Release withheld during a construction,** with the reason | The server refuses it (question 11); offering it would only produce an error |
+| **"Storage is full" stays in the log;** the card lists only what was gathered | The card lists rewards; a full store is a note |
+
+### 3.3 Traceability (plan 2.7, section 5's browser criteria)
+
+| Criterion | Test (`tests/ui/kingdom-economy-ui.test.mjs`) |
+|---|---|
+| The management view: the stock with its caps, the four buildings, each level's cost and time, the price on the button | K5-1 |
+| Build and Upgrade are tier 4, no dialog; one request naming the ownership instance, the level and the revision shown | K5-2 |
+| Cancel is tier 3; keeping it sends nothing; cancelling names the construction shown, and refunds | K5-3 |
+| **A stale confirmation can't act on replacement state:** a refusal reloads, and nothing is sent again | K5-4 (`kingdom_changed` and `plot_changed`: one request, one read of the hero) |
+| A doubled press sends one | K5-5 |
+| **Account isolation:** a late answer can't affect another signed-in hero | K5-6 |
+| **The clock shown is the server's** | K5-7 (the device's clock 3 hours ahead, and 3 hours behind) |
+| A construction finishes at its server time, signed in, once | K5-8; K5-15 (a failed finish read isn't retried) |
+| The Hero tab's summary, with no Cancel | K5-9 (in the Kingdom Lands and out) |
+| The battle: the material on the outcome card, not repeated by the round | K5-10 |
+| `KINGDOM_ECONOMY` off: the view says so, nothing economic is sent, no summary | K5-11 |
+| A malformed Kingdom: no building, cancelling or releasing | K5-12 |
+| Cancel's identity is what was on screen when it was pressed, not what is there after the question | K5-14 |
+| axe | K5-1, K5-12, K5-13 (desktop, with a construction), and the screens (3.4) |
+
+### 3.4 Evidence (local, the owner's laptop, 2026-11-30)
+
+- **The browser suite,** three times, one run at a time: **386 of 386** (371, plus the 15 K2-3 tests).
+- **The engine suite,** three times: **156 of 156** (unchanged).
+- **`npm run test:db` wasn't run locally:** K2-3 changes nothing the functions import (`public/js/engine`, `public/js/data`) or the database. CI's database job runs it.
+- **Screens and axe, before and after:** the management sheet and the Hero tab, full page, at 320, 390, 768, 1024 and 1440, from `402ea09` (K-1's sheet) and from this branch, with a Kingdom mid-construction. **axe: 0 violations of any impact, at every width, before and after;** no horizontal scroll. Kept with the local evidence (`Documents/monstra-regna-evidence/k2-3-2026-11-30/`, `before/` and `after/`).
+- **Guard mutations** (local, never committed: each guard broken, the tests aimed at it run, then restored). Run one at a time, on the owner's instruction, after the laptop ran short of memory:
+
+  | Guard broken | Caught by |
+  |---|---|
+  | G1: Cancel reads the construction after its question, from the hero then | K5-14 |
+  | G2: a refused start doesn't read the hero again | K5-4 |
+  | G3: an answer kept after the account changed | K5-6 |
+  | G4: construction times from the device's clock | K5-7 |
+  | G5: Release offered during a construction | K5-2 |
+  | G6: the economy's buttons shown while it is closed | K5-11 |
+  | G7: the finish read on every redraw, not once | **K5-15.** It survived K5-8: there the first read finishes the construction, so there's nothing to read again. K5-15 makes the read fail, and shows it isn't retried |
+
+  - **A first run was stopped for low memory** in the middle of G5, which left its mutation in `kingdom-ui.js`. The file was restored from the last commit byte for byte before anything else ran, and the working tree checked clean.
+- **The first versions of three tests** expected spaces the markup didn't have ("Ore13of 100"). **The markup now has them,** because a screen reader reads the text as it is.
+
+### 3.5 Not done in K2-3, and limits
+
+- **No server change:** K2-2's actions and refusals are used as they are.
+- **The admin console's economy** (the editor's corrections, the ledger's reads, the plot record's economy) is K2-4.
+- **Real devices and screen readers** aren't verified, as for every stage: owed before activation.
+- **The battle card** is checked by K5-10, not screened.
