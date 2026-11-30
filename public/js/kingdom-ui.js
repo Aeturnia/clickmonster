@@ -7,6 +7,10 @@
 // imports main.js. Nothing here is drawn while Kingdoms are closed: main.js asks kingdomsOpen()
 // first.
 import { PLOT_WINDOW, KINGDOM_SIZE } from './data/kingdoms.js';
+import {
+  economyOpen, economyConfig, storageCap, BUILDINGS, PRODUCES, RESOURCES, RESOURCE_NAME, COST_KEYS, UNLIMITED,
+} from './data/kingdom-economy.js';
+import { readEconomy } from './engine/kingdom-economy.js';
 
 // The per-account state (freshUi()). The window is the top-left plot of the 10 x 10 view; the cells
 // are the loaded window's plots, by "x,y", and their key says which window they belong to.
@@ -28,6 +32,10 @@ export function freshKingdomState() {
     // latest of its kind, so a slow, superseded read never replaces a newer one.
     plotsSeq: 0, mineSeq: 0, findSeq: 0,
     finding: false, note: null,
+    // K2-3: the server's time, as the latest reply settled it (char.kingdom.clock is the server's time
+    // of that settlement), minus the device's at the reply. Device clocks are never trusted.
+    serverOffset: null,
+    finishSeq: 0, finishReadFor: null, // the quiet read when a construction's finish comes (one per id)
   };
 }
 
@@ -176,39 +184,155 @@ export function viewKingdomPlace({ char, k, cfg, esc, btn, fmt, zone }) {
 }
 
 // ------------------------------------------------------------ the Hero tab's Kingdom section (5.5)
-export function viewHeroKingdom({ char, cfg, esc, btn, fmt, inZone }) {
+export function viewHeroKingdom({ char, k, cfg, esc, btn, fmt, inZone }) {
   let body;
   if (!char.kingdom) {
     body = `<p class="small">You have no Kingdom yet. Each hero may claim one plot in the Kingdom Lands, reached from the Crossroads on the Overworld.</p>
       <p class="small muted">Claiming needs level ${cfg.minLevel} and costs ${fmt(cfg.cost)} gold, carried.</p>`;
   } else if (inZone) {
-    body = `<p class="small">${esc(char.name)}’s Kingdom, on plot ${char.kingdom.plot.x}, ${char.kingdom.plot.y}.</p>${btn('kmanage', null, 'Manage my Kingdom', 'primary')}`;
+    body = `<p class="small">${esc(char.name)}’s Kingdom, on plot ${char.kingdom.plot.x}, ${char.kingdom.plot.y}.</p>${heroEconomySummary({ char, k, fmt })}${btn('kmanage', null, 'Manage my Kingdom', 'primary')}`;
   } else {
-    body = `<p class="small">${esc(char.name)}’s Kingdom, on plot ${char.kingdom.plot.x}, ${char.kingdom.plot.y}.</p>
+    body = `<p class="small">${esc(char.name)}’s Kingdom, on plot ${char.kingdom.plot.x}, ${char.kingdom.plot.y}.</p>${heroEconomySummary({ char, k, fmt })}
       <p class="small muted">Travel to the Kingdom Lands to manage it.</p>`;
   }
   return `<h3>Kingdom</h3>${body}`;
 }
 
-// ------------------------------------------------------------ the management view (empty in K-1)
+// ------------------------------------------------------------ the economy (K2-3; plan 2.7)
+export const BUILDING_NAME = { mine: 'Mine', farm: 'Farm', woodcutter: 'Woodcutter', storehouse: 'Storehouse' };
+
+// The server's time now, from the offset the latest reply gave: never the device's clock alone.
+export const serverNow = (k) => (k.serverOffset == null ? null : Date.now() + k.serverOffset);
+
+export function durationText(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m${s % 60 ? ` ${s % 60}s` : ''}`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h}h${m % 60 ? ` ${m % 60}m` : ''}`;
+  return `${Math.floor(h / 24)}d${h % 24 ? ` ${h % 24}h` : ''}`;
+}
+export function costText(cost, fmt) {
+  return COST_KEYS.filter((r) => cost[r]).map((r) => (r === 'gold' ? `${fmt(cost.gold)} gold` : `${fmt(cost[r])} ${RESOURCE_NAME[r]}`)).join(', ') || 'nothing';
+}
+const capText = (cap, fmt) => (cap === Number.MAX_SAFE_INTEGER ? 'no limit' : fmt(cap));
+
+// The economic state to show: the hero's Kingdom as the server settled it in its reply, or why not.
+export function economyState(char) {
+  if (!economyOpen() || !char?.kingdom) return { closed: true };
+  const econ = economyConfig();
+  const r = readEconomy(char.kingdom, econ.MAX_BUILDING_LEVEL);
+  if (r.malformed) return { malformed: true };
+  return { state: r.state, econ };
+}
+
+// What stops a building's next level being started now, or null.
+function startBlock(char, s, econ, building) {
+  if (s.construction) return 'A construction is under way. One at a time.';
+  const to = s.levels[building] + 1;
+  if (to > econ.MAX_BUILDING_LEVEL) return 'At its highest level.';
+  const cost = econ.BUILD_COST[building][to];
+  for (const r of RESOURCES) if (s.stock[r] < cost[r]) return `You need ${cost[r] - s.stock[r]} more ${RESOURCE_NAME[r]}.`;
+  if ((char.gold || 0) < cost.gold) return `You need ${cost.gold - (char.gold || 0)} more gold, carried.`;
+  return null;
+}
+
+// The construction under way: what, to what level, and when it finishes by the server's clock.
+function constructionLine(k, c, fmt) {
+  const now = serverNow(k);
+  const left = now == null ? null : c.finishAt - now;
+  const total = c.finishAt - c.startedAt;
+  const when = left == null ? '' : left > 0 ? ` Finishes in ${durationText(left)}.` : ' Finishing…';
+  const bar = left == null ? '' : `<progress max="${total}" value="${Math.min(total, Math.max(0, total - left))}" aria-label="${BUILDING_NAME[c.building]} construction"></progress>`;
+  return `<p class="small">${BUILDING_NAME[c.building]}, to level ${fmt(c.toLevel)}.${when}</p>${bar}`;
+}
+
+// The management view's economy (plan 2.7). The buttons carry what the player saw, read when one is
+// pressed: the ownership instance (data-plot), the level built from and the construction revision
+// (data-from, data-rev), or the construction's id (data-construction). Their keys stay
+// kbuild/kcancel and the building, so a pending press survives redraws.
+function economyPanel({ char, k, esc, btn, fmt, plotId }) {
+  const e = economyState(char);
+  if (e.closed) return '<h3>Buildings and resources</h3><p class="small muted">The Kingdom’s economy isn’t open yet.</p>';
+  if (e.malformed) {
+    return '<h3>Buildings and resources</h3><div class="notice bad" role="alert"><p class="small" style="margin:0">This Kingdom’s records need a staff member’s attention. Building, cancelling and releasing wait until then.</p></div>';
+  }
+  const { state: s, econ } = e;
+  const ready = plotId != null;
+  const stock = RESOURCES.map((r) => {
+    const cap = storageCap(econ, r, s.levels.storehouse);
+    const full = s.stock[r] >= cap;
+    return `<li><span>${RESOURCE_NAME[r]}</span><b class="num">${fmt(s.stock[r])}</b><span class="muted">of ${capText(cap, fmt)}${full && r !== 'material' ? ', full: paused' : full ? ', full' : ''}</span></li>`;
+  }).join('');
+  const buildings = BUILDINGS.map((b) => {
+    const level = s.levels[b];
+    const what = b === 'storehouse'
+      ? `Holds up to ${['ore', 'food', 'wood'].map((r) => `${capText(storageCap(econ, r, level), fmt)} ${RESOURCE_NAME[r]}`).join(', ')}.`
+      : level === 0 ? 'Not built.' : `Makes ${fmt(econ.OUTPUT[b][level])} ${RESOURCE_NAME[PRODUCES[b]]} an hour.`;
+    const to = level + 1;
+    let next;
+    if (to > econ.MAX_BUILDING_LEVEL) next = '<p class="small muted">At its highest level.</p>';
+    else {
+      const cost = econ.BUILD_COST[b][to];
+      const why = !ready ? null : startBlock(char, s, econ, b);
+      const label = `${level === 0 ? 'Build' : `Upgrade to level ${fmt(to)}`} for ${costText(cost, fmt)}`;
+      const attrs = ready ? ` data-plot="${plotId}" data-from="${level}" data-rev="${s.rev}"` : '';
+      next = `${btn('kbuild', b, label, 'sm', !ready || !!why).replace('<button ', `<button${attrs} `)}<p class="small muted">Takes ${durationText(econ.BUILD_TIME[b][to] * 1000)}.${why ? ` ${esc(why)}` : ''}</p>`;
+    }
+    return `<div class="kbuilding"><h4>${BUILDING_NAME[b]} <span class="muted">level ${fmt(level)}</span></h4><p class="small">${what}</p>${next}</div>`;
+  }).join('');
+  const c = s.construction;
+  const under = c
+    ? `<h3>Under construction</h3>${constructionLine(k, c, fmt)}${ready ? btn('kcancel', c.building, 'Cancel and refund', 'sm').replace('<button ', `<button data-plot="${plotId}" data-construction="${esc(c.id)}" `) : ''}`
+    : '';
+  return `<h3>Stock</h3><ul class="kstock">${stock}</ul>${under}<h3>Buildings</h3>${buildings}`;
+}
+
+// The Hero tab's summary (plan 2.7): the stock, the levels and any construction. No Cancel (question 5).
+export function heroEconomySummary({ char, k, fmt }) {
+  const e = economyState(char);
+  if (e.closed || e.malformed) return '';
+  const { state: s } = e;
+  const stock = RESOURCES.map((r) => `${fmt(s.stock[r])} ${RESOURCE_NAME[r]}`).join(', ');
+  const levels = BUILDINGS.map((b) => `${BUILDING_NAME[b]} ${fmt(s.levels[b])}`).join(', ');
+  return `<p class="small">Stock: ${stock}.</p><p class="small">Buildings: ${levels}.</p>${s.construction ? constructionLine(k, s.construction, fmt) : ''}`;
+}
+
+// ------------------------------------------------------------ the management view
 // Release is offered only once the hero's own plot row is loaded, current, and theirs by its owner
 // (K1-UI02), and the hero isn't being read again (K1-UI01): the button carries that row's ownership
 // instance id, which the release names (K1-DB01). Otherwise the sheet says why, with Try again.
-export function sheetKingdom({ char, k, esc, btn }) {
+export function sheetKingdom({ char, k, esc, btn, fmt }) {
   const p = char.kingdom?.plot;
   const mk = p ? `${p.x},${p.y}` : null;
   const ready = !!k.mine && k.mineKey === mk && !k.mineStale && !k.hero; // k.mine is set only for the hero's own row (loadMine)
-  const release = ready
-    ? btn('krelease', String(k.mine.id), 'Release my Kingdom', 'danger')
-    : kingdomNotice({ char, k, btn }) || '<p class="small muted" aria-busy="true">Loading your plot…</p>';
+  const e = economyState(char);
+  // K2-3: Release is withheld while a construction is under way (question 11): the server refuses it.
+  const building = !!e.state?.construction;
+  const release = e.malformed ? '<p class="small muted">Releasing waits until a staff member has looked at your Kingdom’s records.</p>'
+    : building ? '<p class="small muted">Cancel the construction first. A Kingdom can’t be released while one is under way.</p>'
+      : ready ? btn('krelease', String(k.mine.id), 'Release my Kingdom', 'danger')
+        : kingdomNotice({ char, k, btn }) || '<p class="small muted" aria-busy="true">Loading your plot…</p>';
+  const notice = !ready && !e.closed && !e.malformed ? (kingdomNotice({ char, k, btn }) || '<p class="small muted" aria-busy="true">Loading your plot…</p>') : '';
   return `<div class="panel">
     <div class="panel-head"><h2 id="sheet-title" tabindex="-1">${esc(char.name)}’s Kingdom</h2>${btn('close', null, 'Close', 'sm ghost')}</div>
     <p class="small">On plot ${p ? `${p.x}, ${p.y}` : 'none'}.</p>
-    <p class="small muted">Buildings and resources come later. For now your Kingdom is your plot.</p>
+    ${notice}
+    ${economyPanel({ char, k, esc, btn, fmt, plotId: ready ? k.mine.id : null })}
     <h3>Release</h3>
-    <p class="small muted">Releasing gives up your plot and everything on it. Nothing is refunded.</p>
+    <p class="small muted">${e.closed ? 'Releasing gives up your plot and everything on it. Nothing is refunded.' : 'Releasing gives up your plot, its buildings and its stock. Nothing is refunded.'}</p>
     ${release}
   </div>`;
+}
+
+// The cancel's question (tier 3, a normal dialog: it refunds in full and loses nothing; plan 2.7).
+export function cancelQuestion(c, fmt) {
+  return {
+    title: `Cancel the ${BUILDING_NAME[c.building]}’s construction?`,
+    points: [`Everything it cost is refunded: ${costText(c.paid, fmt)}.`, 'The building stays at its current level.'],
+    confirm: 'Cancel and refund', cancel: 'Keep building',
+  };
 }
 
 // The parts of the claim confirmation (tier 2, focus on Cancel; question 7).
