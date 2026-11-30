@@ -25,7 +25,9 @@ import { canSend } from '../../public/js/engine/chat.js';
 import { duel } from '../../public/js/engine/pvp.js';
 import { startHuntBattle, huntExchange } from '../../public/js/engine/hunt.js';
 import { setKingdomConfig, kingdomConfig, TEST_CONFIG } from '../../public/js/data/kingdoms.js';
-import { claimKingdom, releaseKingdom, economyReady } from '../../public/js/engine/kingdom.js';
+import { claimKingdom, releaseKingdom, economyReady, hasKingdom } from '../../public/js/engine/kingdom.js';
+import { setEconomyConfig, economyConfig, economyOpen, TEST_ECONOMY } from '../../public/js/data/kingdom-economy.js';
+import { settle as settleEconomy, startConstruction, cancelConstruction, KingdomRefusal } from '../../public/js/engine/kingdom-economy.js';
 import { checkNews, canDeleteNews } from '../../public/js/data/news.js';
 import { newsResponse } from '../../netlify/edge-functions/news.js';
 
@@ -209,8 +211,10 @@ export class FakeBackend {
   // 'closed' or 'open' (meta.kingdoms.economy; docs/kingdoms-k2-plan.md 2.8).
   // adminKingdoms (K1-4): the admin function's Kingdoms capability, 'v8' (the deployed function),
   // 'closed' or 'open'; see adminKingdom() for its Kingdom actions.
-  constructor({ hero = makeHero(), players = [], chat = [], events = [], seed = 7, zones = [], quests = null, reports = null, worldEvents = [], activeHunts = [], news = [], kingdoms = null, adminKingdoms = null, adminEconomy = null } = {}) {
+  constructor({ hero = makeHero(), players = [], chat = [], events = [], seed = 7, zones = [], quests = null, reports = null, worldEvents = [], activeHunts = [], news = [], kingdoms = null, adminKingdoms = null, adminEconomy = null, economy = false } = {}) {
     this.kingdomsOpen = !!kingdoms;
+    // K2-3: the Kingdom economy open too, on its test values (pair with kingdomsOn() and economyOn()).
+    this.economyOpen = !!kingdoms && !!economy;
     // The admin function's Kingdoms capability (K1-4, Q3): 'v8' (the deployed function: no kingdoms
     // key in meta, and no Kingdom actions), 'closed' or 'open'. By default, open with kingdoms, else v8.
     this.adminKingdoms = adminKingdoms || (kingdoms ? 'open' : 'v8');
@@ -282,7 +286,15 @@ export class FakeBackend {
 
   // The fake game function's Kingdom configuration. The engine's module state is shared by every
   // backend in the worker, so it is set again before each request, and loadZones() follows.
-  useKingdoms() { setKingdomConfig(this.kingdomsOpen ? TEST_CONFIG : null); }
+  useKingdoms() {
+    setKingdomConfig(this.kingdomsOpen ? TEST_CONFIG : null);
+    setEconomyConfig(this.economyOpen ? TEST_ECONOMY : null);
+  }
+  // Settlement, as the game function does it: once per request, beside applyRegen(), only while the
+  // economy is open; a malformed Kingdom is left as it is (docs/kingdoms-k2-plan.md 2.5).
+  settleKingdom(c, now) {
+    if (economyOpen() && hasKingdom(c)) settleEconomy(c.kingdom, now, economyConfig());
+  }
 
   // A Kingdom refusal, as the game function answers it (K1-2: status, message, reason).
   static refusal(status, message, reason) { return Object.assign(new Error(message), { status, reason }); }
@@ -381,6 +393,7 @@ export class FakeBackend {
       if (!c) return { char: null };
       ensureCharacter(c);
       applyRegen(c, now);
+      this.settleKingdom(c, now);
       return { char: c, sanctions: { banned: null, jailed: null, muted: null, reason: null } };
     }
     if (action === 'create') {
@@ -394,12 +407,28 @@ export class FakeBackend {
     const c = this.heroes[id];
     if (!c) throw Object.assign(new Error('Create a hero first.'), { status: 404 });
     const rng = this.rng;
-    // Kingdoms K2-2: starting and cancelling a construction, refused while the economy is closed, as
-    // the game function refuses them (the browser economy is always closed as shipped).
+    this.settleKingdom(c, now);
+    // Kingdoms K2-2 and K2-3: starting and cancelling a construction, as the game function does: refused
+    // while the economy is closed; the plot named must be the one the hero holds now (plot_changed); a
+    // refusal with a reason (kingdom_changed) is a 409 that carries it.
     if (action === 'kingdomStart' || action === 'kingdomCancel') {
       this.kingdomCalls.push({ kind: 'action', action, args });
-      economyReady(structuredClone(c));
-      throw FakeBackend.refusal(500, 'The fake backend has no Kingdom economy.');
+      const draft = structuredClone(c);
+      economyReady(draft);
+      const plotId = Number(args.plotId);
+      if (!Number.isSafeInteger(plotId) || plotId < 1) throw FakeBackend.refusal(400, 'Choose your Kingdom again.');
+      const charId = this.charIds[id];
+      const held = this.plots.find((pl) => pl.character_id === charId && pl.status === 'claimed');
+      if (!held || held.id !== plotId) throw FakeBackend.refusal(409, 'Your Kingdom has changed since you looked. Check it and try again.', 'plot_changed');
+      try {
+        if (action === 'kingdomStart') startConstruction(draft, { building: args.building, fromLevel: args.fromLevel, rev: args.rev }, now, economyConfig(), crypto.randomUUID());
+        else cancelConstruction(draft, { constructionId: args.constructionId }, now, economyConfig());
+      } catch (e) {
+        if (e instanceof KingdomRefusal && e.reason) throw FakeBackend.refusal(409, e.message, e.reason);
+        throw e;
+      }
+      this.heroes[id] = draft;
+      return { char: draft, sanctions: { banned: null, jailed: null, muted: null, reason: null } };
     }
     if (action === 'kingdomClaim' || action === 'kingdomRelease') {
       this.kingdomCalls.push({ kind: 'action', action, args });

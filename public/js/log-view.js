@@ -40,7 +40,9 @@ export function cardLine(b, l) {
   if (b.over === 'victory') {
     if (b.pvp) return l.kind === 'reward' && /^You take \d+ gold from /.test(t);
     return (l.kind === 'reward' && (/ dropped \d+ gold\.$/.test(t) || / mastery is now \d+\.$/.test(t) || /^You gain \d+ experience\.$/.test(t)))
-      || (l.kind === 'win' && (/^You found an? /.test(t) || /^A rare find: /.test(t) || /^You reached level \d+!$/.test(t)));
+      || (l.kind === 'win' && (/^You found an? /.test(t) || /^A rare find: /.test(t) || /^You reached level \d+!$/.test(t)
+        // K2-3: the card lists the material gathered. A line that also says the storage is full stays.
+        || /^You gathered \d+ Essence\.$/.test(t)));
   }
   if (b.over === 'defeat') {
     if (b.pvp) return l.kind === 'bad' && (/^You wake up in town\.$/.test(t) || / takes \d+ of your gold\. You wake up in town\.$/.test(t));

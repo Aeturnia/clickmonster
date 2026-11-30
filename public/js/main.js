@@ -28,11 +28,12 @@ import { huntCombatant } from './engine/hunt.js';
 import { watchLayout, setLayoutPreference, layoutStatus, LAYOUT_CHOICES } from './layout.js';
 import { logGroups, cardLine, cardListsMastery } from './log-view.js';
 import { kingdomsOpen, kingdomConfig, PLOT_WINDOW } from './data/kingdoms.js';
-import { economyOpen } from './data/kingdom-economy.js';
+import { economyOpen, RESOURCE_NAME } from './data/kingdom-economy.js';
+import { readEconomy } from './engine/kingdom-economy.js';
 import { inKingdomZone } from './engine/kingdom.js';
 import {
   freshKingdomState, windowAround, windowKey, inWindow, shiftWindow, viewPlotMap, viewKingdomPlace,
-  viewHeroKingdom, sheetKingdom, claimQuestion,
+  viewHeroKingdom, sheetKingdom, claimQuestion, cancelQuestion, serverNow, updateCountdowns, ownPlot,
 } from './kingdom-ui.js';
 
 // The entrance (entry.js) imports this module only once net.js has created the Supabase client.
@@ -436,7 +437,7 @@ function viewSummary() {
 function viewMinimap() {
   if (inKingdoms()) {
     return `<h2 class="side-h">The Kingdom Lands</h2>
-      <p class="mini-near">You are at the gate.${char.kingdom ? ` Your Kingdom is on plot ${char.kingdom.plot.x}, ${char.kingdom.plot.y}.` : ' Choose a plot on the plot map.'}</p>
+      <p class="mini-near">You are at the gate.${ownPlot(char) ? ` Your Kingdom is on plot ${char.kingdom.plot.x}, ${char.kingdom.plot.y}.` : char.kingdom ? ' Your Kingdom’s records need a staff member’s attention.' : ' Choose a plot on the plot map.'}</p>
       <button class="textbtn" id="mini-open" data-a="tab" data-v="map">Open the plot map</button>`;
   }
   const zone = currentZone(char);
@@ -717,6 +718,7 @@ function outcomeHtml(b) {
     const items = r ? [
       `<li class="xp">+${fmt(r.xp)} XP</li>`, `<li class="gold">+${fmt(r.gold)} gold</li>`,
       gem ? `<li>Found ${esc(gem.name)}</li>` : '', r.relic ? `<li class="relic">Found ${esc(r.relic)}</li>` : '',
+      r.material ? `<li>Gathered ${fmt(r.material)} ${RESOURCE_NAME.material}</li>` : '',
       r.levels ? `<li class="level">Level ${char.level}!</li>` : '',
     ].join('') : pvpGold ? `<li class="gold">${esc(pvpGold)}</li>` : '';
     return `<div class="outcome win"><p class="outcome-title">Victory</p>${items || ups ? `<ul class="rewards" aria-label="Rewards">${items}${ups}</ul>` : ''}</div>`;
@@ -1333,6 +1335,8 @@ function render() {
   markPending();
   markShortcuts();
   syncKingdom();
+  updateCountdowns(ui.kingdom);
+  readFinishedConstruction();
   fitMeters();
   if (ui.cues) showCues();
 
@@ -1483,7 +1487,7 @@ function handleLocal(a, v) {
       announce(`Plots ${k.win.x} to ${k.win.x + PLOT_WINDOW - 1} across, ${k.win.y} to ${k.win.y + PLOT_WINDOW - 1} down.`);
       return true;
     }
-    case 'kmine': { const p = char?.kingdom?.plot; if (inKingdoms() && p) { dropFinder(); showPlot(p.x, p.y); } return true; }
+    case 'kmine': { const p = ownPlot(char); if (inKingdoms() && p) { dropFinder(); showPlot(p.x, p.y); } return true; }
     case 'kfind': if (inKingdoms() && !ui.kingdom.finding) findPlot(v === 'random'); return true;
     case 'kjump': {
       if (!inKingdoms()) return true;
@@ -1534,7 +1538,7 @@ function handleLocal(a, v) {
 }
 
 // Actions the server performs: [action, args, successMessage?], or null to cancel.
-async function remoteCall(a, v) {
+async function remoteCall(a, v, el) {
   switch (a) {
     case 'create': {
       const name = ($('#name')?.value || '').trim().replace(/\s+/g, ' ');
@@ -1623,9 +1627,9 @@ async function remoteCall(a, v) {
     // Release is tier 1: type the name (K-D5). The plot instance is the one on screen when the
     // button was pressed, taken now, before the dialog: never replaced by a newer one (K1-DB01).
     case 'krelease': {
-      if (!inKingdoms() || !char.kingdom) return null;
+      if (!inKingdoms() || !ownPlot(char)) return null;
       const plotId = Number(v);
-      const p = char.kingdom.plot;
+      const p = ownPlot(char);
       const ok = await ask({
         title: 'Release your Kingdom?',
         points: [
@@ -1636,13 +1640,32 @@ async function remoteCall(a, v) {
       });
       return ok ? ['kingdomRelease', { plotId }, 'Your Kingdom is released.'] : null;
     }
+    // K2-3 (plan 2.7). Build and Upgrade are tier 4: the price is on the button, so there's no dialog.
+    // What the player saw is read from the button when it's pressed: the ownership instance, the
+    // level built from and the construction revision (K2-B02, K2-B02a).
+    case 'kbuild': {
+      if (!inKingdoms() || !economyOpen() || !char.kingdom || !el) return null;
+      const args = { plotId: Number(el.dataset.plot), building: v, fromLevel: Number(el.dataset.from), rev: Number(el.dataset.rev) };
+      if (![args.plotId, args.fromLevel, args.rev].every(Number.isSafeInteger)) return null;
+      return ['kingdomStart', args, `${v[0].toUpperCase()}${v.slice(1)}: construction started.`];
+    }
+    // Cancel is tier 3, a normal question: it refunds in full. The construction and the ownership
+    // instance are read before the dialog, so an answer always names what was on screen.
+    case 'kcancel': {
+      if (!inKingdoms() || !economyOpen() || !char.kingdom || !el) return null;
+      const args = { plotId: Number(el.dataset.plot), constructionId: el.dataset.construction };
+      const c = char.kingdom.construction;
+      if (!Number.isSafeInteger(args.plotId) || !c || c.id !== args.constructionId) return null;
+      const ok = await ask(cancelQuestion(c, fmt));
+      return ok ? ['kingdomCancel', args, 'Construction cancelled. Everything it cost is refunded.'] : null;
+    }
     case 'delete': {
       const ok = await ask({
         title: `Delete ${char.name}?`,
         points: [
           `${char.name}, with all their gear, gems, gold (carried and banked) and progress, is deleted.`,
           // K-D7: deleting the hero frees their plot at once.
-          ...(char.kingdom ? [`${char.name}’s Kingdom, on plot ${char.kingdom.plot.x}, ${char.kingdom.plot.y}, is destroyed, and the plot is freed.`] : []),
+          ...(ownPlot(char) ? [`${char.name}’s Kingdom, on plot ${char.kingdom.plot.x}, ${char.kingdom.plot.y}, is destroyed, and the plot is freed.`] : char.kingdom ? [`${char.name}’s Kingdom is destroyed.`] : []),
           'This cannot be undone.',
         ],
         typeToConfirm: char.name, confirm: 'Delete forever', cancel: 'Keep my hero',
@@ -1653,6 +1676,47 @@ async function remoteCall(a, v) {
   }
 }
 
+// Kingdoms K2-3 (plan 2.7): the server's time, from a fresh reply. The game function settles the hero's
+// Kingdom at the request's time, so char.kingdom.clock is the server's clock at that reply: the offset
+// from the device's is what every construction time on screen uses. Only fresh replies set it; it is
+// reset with the rest of the Kingdom's state (freshKingdomState()).
+function noteServerClock() {
+  const clock = char?.kingdom?.clock;
+  if (economyOpen() && Number.isSafeInteger(clock)) ui.kingdom.serverAnchor = { time: clock, at: performance.now() };
+}
+
+// When a construction's finish time comes, one quiet read of the hero: once for each construction,
+// with its own number, for this sign-in only, and only while nothing else is being sent. It never
+// holds the screen or withholds anything (unlike resyncHero(), the refusal path), and its answer is
+// used only if no newer hero arrived meanwhile.
+async function readFinishedConstruction() {
+  const c = economyOpen() && char?.kingdom?.construction;
+  const now = c && serverNow(ui.kingdom);
+  if (!c || now == null || c.finishAt > now || ui.kingdom.finishReadFor === c.id || ui.busy) return;
+  const g = gameGen;
+  const k = ui.kingdom;
+  k.finishReadFor = c.id;
+  const seq = ++k.finishSeq;
+  const hero = heroSeq;
+  try {
+    const res = await api('state', {}, () => live(g));
+    if (!live(g) || ui.kingdom !== k || k.finishSeq !== seq || heroSeq !== hero || ui.busy) return;
+    char = res.char;
+    heroSeq++;
+    if ('sanctions' in res) ui.sanctions = res.sanctions;
+    noteServerClock();
+    // K2-UI02: the server says it is still under way (its clock hadn't reached the finish). The read
+    // was answered, so the anchor is fresh: one more check when the server's time reaches the finish,
+    // at most three in all for a construction. A failed read is still never retried (K5-15).
+    if (char?.kingdom?.construction?.id === c.id) {
+      const n = k.finishChecks?.id === c.id ? k.finishChecks.n + 1 : 1;
+      k.finishChecks = { id: c.id, n };
+      if (n < 3) k.finishReadFor = null;
+    }
+    render();
+  } catch { /* the next action or read shows it */ }
+}
+
 // Which fight a battle is, by kind (#113): a world-boss hunt by its hunt id, an ordinary fight by
 // its monster. A hunt has no monsterId, so comparing that alone replayed (and announced) the whole
 // hunt after each attack. A hunt and a fight can never count as the same.
@@ -1660,7 +1724,7 @@ const battleKey = (b) => (!b ? null : b.hunt ? `hunt:${b.hunt}` : b.monsterId ? 
 
 async function runRemote(a, v, el) {
   const g = gameGen;
-  const call = await remoteCall(a, v); // may wait for a confirmation
+  const call = await remoteCall(a, v, el); // may wait for a confirmation
   if (!call || !live(g)) return;
   const [action, args, msg] = call;
   const before = char && {
@@ -1679,7 +1743,7 @@ async function runRemote(a, v, el) {
     if (!live(g) || err.stale) return; // the account changed while this was on its way: not ours to report
     // A Kingdom refusal means the screen was out of date: the hero is read again, still busy, so no
     // other action starts before that answer is in (K1-UI01). Nothing is sent again by itself.
-    const recover = !err.ended && (action === 'kingdomClaim' || action === 'kingdomRelease') && KINGDOM_REFUSALS.has(err.reason);
+    const recover = !err.ended && KINGDOM_ACTIONS.has(action) && KINGDOM_REFUSALS.has(err.reason);
     if (!recover) {
       ui.busy = false;
       ui.pendingKey = null;
@@ -1713,6 +1777,7 @@ async function runRemote(a, v, el) {
   if (action === 'kingdomClaim' || action === 'kingdomRelease') refreshKingdom();
   if (action === 'kingdomRelease') ui.sheet = null;
   if (action === 'create' || action === 'delete') ui.kingdom = freshKingdomState(); // another hero, another id
+  noteServerClock();
   if (char && before && char.loc.zone !== before.zone) { refreshKingdom(); ui.kingdom.selected = null; ui.kingdom.note = null; }
   if (action === 'fight' || action === 'attack' || action === 'hunt') ui.tab = 'explore';
   if (char?.battle?.hunt && ['melee', 'cast'].includes(action)) {
@@ -1778,7 +1843,7 @@ const inKingdoms = () => kingdomsOpen() && !!char && inKingdomZone(char);
 function kingdomWindow() {
   const k = ui.kingdom;
   if (!k.win) {
-    const p = char.kingdom?.plot;
+    const p = ownPlot(char);
     k.win = p ? windowAround(p.x, p.y) : { x: 1, y: 1 };
   }
   return k.win;
@@ -1804,7 +1869,9 @@ function syncKingdom() {
   const k = ui.kingdom;
   const key = windowKey(kingdomWindow());
   if (ui.tab === 'map' && (k.cellsKey !== key || k.stale) && k.loadingKey !== key && k.errorKey !== key) loadPlots(key);
-  const mk = char.kingdom ? `${char.kingdom.plot.x},${char.kingdom.plot.y}` : null;
+  // K2-UI03: no plot read for a Kingdom whose plot isn't a plot on the map.
+  const own = ownPlot(char);
+  const mk = own ? `${own.x},${own.y}` : null;
   if (!mk) { k.mine = null; k.mineKey = null; k.mineStale = false; }
   else if ((k.mineKey !== mk || k.mineStale) && k.mineLoading !== mk && k.mineErrorKey !== mk) loadMine(mk);
 }
@@ -1924,7 +1991,9 @@ async function findPlot(random) {
 // The refusals a Kingdom request can get from the game function (K1-2). Each means what the screen
 // showed is out of date: read the hero and the plots again. Nothing is sent again by itself: the
 // player looks, and confirms again (the K1-2 review's carry-forward).
-const KINGDOM_REFUSALS = new Set(['plot_taken', 'plot_changed', 'has_kingdom', 'no_plot']);
+const KINGDOM_REFUSALS = new Set(['plot_taken', 'plot_changed', 'has_kingdom', 'no_plot', 'kingdom_changed']);
+// The Kingdom actions whose refusals read the hero again (K2-3 adds the economy's two).
+const KINGDOM_ACTIONS = new Set(['kingdomClaim', 'kingdomRelease', 'kingdomStart', 'kingdomCancel']);
 
 // Read the hero again, after a Kingdom refusal or a plot that isn't the hero's (the K1-3 review,
 // K1-UI01 and K1-UI02). It holds ui.busy, so no other action starts until the answer is in, and the
@@ -1949,6 +2018,7 @@ async function resyncHero(g, held = false) {
       char = res.char;
       heroSeq++;
       if ('sanctions' in res) ui.sanctions = res.sanctions;
+      noteServerClock();
     }
     ui.kingdom.hero = null;
   } catch (err) {
@@ -2136,6 +2206,12 @@ setInterval(() => {
   const before = char.hp;
   applyRegen(char);
   if (char.hp !== before) render();
+  // K2-3: while a construction is under way, its countdown is updated in place each second (not
+  // redrawn: the view's markup stays the same), and its finish brings the one quiet read.
+  else if (economyOpen() && char.kingdom?.construction) {
+    updateCountdowns(ui.kingdom);
+    readFinishedConstruction();
+  }
 }, 1000);
 
 setInterval(() => { if (document.visibilityState === 'visible') refreshPlayers(); }, 15000);
@@ -2222,6 +2298,7 @@ export async function start(newSession, isCurrent = () => true) {
   if (!current()) return false;
   char = res.char;
   heroSeq++;
+  noteServerClock();
   ui.sanctions = res.sanctions || null;
   ui.phase = 'game';
   // Chat starts after the hero; by then the account may have changed or signed out.
