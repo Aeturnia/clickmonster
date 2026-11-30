@@ -314,7 +314,7 @@ The re-review **resolved K2-DB01 to K2-DB03,** and accepted the fail-closed fix 
 
 ## 2. K2-2: the engine and the functions (authorized by the owner, 2026-11-29)
 
-**Status: at its review gate, with the review's corrections** (2.7). The owner authorized K2-2 on the verified merge of K2-1 ("Merge authorization granted and K2-2 is authorized to proceed pending the successful merge and CI"). `main`'s CI run 46304505329 passed on the merge, `83215b6`.
+**Status: accepted and merged** as PR #127 (`402ea09`, 2026-11-30), after its final independent re-review at `a829dca` with zero outstanding findings (the zero-duration check accepted as an equivalent mutant). `main`'s CI run 46413885148 passed (engine 156, browser 371, pgTAP 360, API 111 with 7 skipped). The review corrections are in 2.7. The owner authorized K2-2 on the verified merge of K2-1 ("Merge authorization granted and K2-2 is authorized to proceed pending the successful merge and CI"). `main`'s CI run 46304505329 passed on the merge, `83215b6`.
 - **Everything ships dormant.** `KINGDOM_ECONOMY` is off and every parameter unset, so the economy is closed in the browser and in both functions as shipped. No balancing value is chosen.
 - **No production step and no deploy.** Netlify publishes the site on merge (2.9 of the plan): the players' banner and the console's multiplier guard (Q7) ship with it, and both work with the deployed `game` v16 and `admin` v9.
 - **Not authorized:** K2-3 and the later stages, any production step, activation and balancing values. Kingdoms stay closed.
