@@ -240,6 +240,12 @@ test('K5-9 the Hero tab\'s summary: the stock, the levels and the construction, 
 test('K5-10 a kill by the owner: the outcome card lists the material, and the round doesn\'t repeat it', async () => {
   const ctx = await game({ kingdom: economy(), hero: { zone: 'bramblebrook', x: 5, y: 4 } });
   const { page } = ctx;
+  // Everything said to screen readers during the fight.
+  await page.evaluate(() => {
+    window.__said = [];
+    const sr = document.getElementById('sr-status');
+    new MutationObserver(() => { if (sr.textContent) window.__said.push(sr.textContent); }).observe(sr, { childList: true, characterData: true, subtree: true });
+  });
   for (let i = 0; i < 6 && !(await page.$('.outcome.win')); i++) {
     if (!(await page.$('[data-a="melee"]'))) { await page.click('[data-a="fight"]'); await settle(page); }
     for (let j = 0; j < 30 && !(await page.$('.outcome')); j++) { await page.click('[data-a="melee"]'); await page.waitForTimeout(280); }
@@ -249,6 +255,8 @@ test('K5-10 a kill by the owner: the outcome card lists the material, and the ro
   assert.match(await page.textContent('.outcome.win'), /Gathered 2 Essence/);
   const lastRound = await page.evaluate(() => [...document.querySelectorAll('#log .round:last-of-type li, #log li')].map((l) => l.textContent).join(' | '));
   assert.doesNotMatch(lastRound, /You gathered 2 Essence\./, 'the card lists it: the round doesn\'t repeat it');
+  const said = (await page.evaluate(() => window.__said)).join(' | ');
+  assert.equal((said.match(/You gathered 2 Essence\./g) || []).length, 1, `announced once to screen readers: ${said.slice(-300)}`);
   clean(ctx);
   await ctx.context.close();
 });
@@ -325,6 +333,57 @@ test('K5-15 the finish read is made once for a construction: if it fails, it isn
   await page.waitForTimeout(4500); // four or five redraws, one a second
   assert.equal(gameCalls(backend, 'state').length, states + 1, 'one read, and no retry loop');
   assert.match(await sheetText(page), /Finishing…/, 'it says so until the next answer');
-  assert.ok(ctx.page.errors.length === 0);
+  clean(ctx);
+  await ctx.context.close();
+});
+
+test('K5-16 while a construction is under way, the sheet isn\'t rebuilt each second: its nodes, focus and scroll stay, and nothing more is read', async () => {
+  const c = (t) => ({ id: ID, building: 'storehouse', toLevel: 1, startedAt: t, finishAt: t + 600_000, paid: COST.storehouse[1] });
+  const ctx = await game({ kingdom: economy({ stock: { ore: 40 }, levels: { mine: 1 }, construction: c, rev: 2 }), viewport: { width: 390, height: 500 } });
+  const { page, backend } = ctx;
+  await openSheet(page);
+  await page.focus('[data-a="kcancel"]');
+  const before = await page.evaluate(() => {
+    const b = document.querySelector('[data-a="kcancel"]');
+    b.__probe = 1;
+    const box = document.querySelector('dialog[open]');
+    box.scrollTop = 120;
+    return { scroll: box.scrollTop, countdown: document.body.textContent.match(/Finishes in [^.]+/)?.[0] };
+  });
+  const calls = backend.kingdomCalls.length;
+  await page.waitForTimeout(2500);
+  const after = await page.evaluate(() => {
+    const b = document.querySelector('[data-a="kcancel"]');
+    return {
+      same: b?.__probe === 1, focused: document.activeElement === b, scroll: document.querySelector('dialog[open]').scrollTop,
+      countdown: document.body.textContent.match(/Finishes in [^.]+/)?.[0],
+    };
+  });
+  assert.notEqual(after.countdown, before.countdown, 'the countdown moved on');
+  assert.equal(after.same, true, 'the same button node, not a rebuilt one');
+  assert.equal(after.focused, true, 'focus stayed on it');
+  assert.equal(after.scroll, before.scroll, 'the scroll position stayed');
+  assert.equal(backend.kingdomCalls.length, calls, 'no Kingdom read was sent by the ticks');
+  clean(ctx);
+  await ctx.context.close();
+});
+
+test('K5-17 the plot changes hands behind the view (the plot check of the fake backend itself): the start is plot_changed, read again, never resent', async () => {
+  const ctx = await game({ kingdom: economy({ stock: { ore: 20 } }) });
+  const { page, backend } = ctx;
+  await openSheet(page);
+  const shown = backend.plots[0].id;
+  backend.plots[0].id = shown + 1000; // released and claimed again elsewhere: a new ownership instance
+  const states = gameCalls(backend, 'state').length;
+  await page.click('[data-a="kbuild"][data-v="farm"]');
+  await page.waitForFunction(() => /changed since you looked/.test(document.body.textContent));
+  await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'));
+  await settle(page);
+  const sent = gameCalls(backend, 'kingdomStart');
+  assert.equal(sent.length, 1, 'sent once');
+  assert.equal(sent[0].args.plotId, shown, 'naming the instance that was on screen');
+  assert.equal(gameCalls(backend, 'state').length, states + 1, 'the hero read again');
+  assert.equal(backend.heroes[ACCOUNTS.player.id].kingdom.construction, null, 'nothing started');
+  clean(ctx);
   await ctx.context.close();
 });

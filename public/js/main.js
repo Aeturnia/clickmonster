@@ -33,7 +33,7 @@ import { readEconomy } from './engine/kingdom-economy.js';
 import { inKingdomZone } from './engine/kingdom.js';
 import {
   freshKingdomState, windowAround, windowKey, inWindow, shiftWindow, viewPlotMap, viewKingdomPlace,
-  viewHeroKingdom, sheetKingdom, claimQuestion, cancelQuestion, serverNow,
+  viewHeroKingdom, sheetKingdom, claimQuestion, cancelQuestion, serverNow, updateCountdowns,
 } from './kingdom-ui.js';
 
 // The entrance (entry.js) imports this module only once net.js has created the Supabase client.
@@ -1335,6 +1335,7 @@ function render() {
   markPending();
   markShortcuts();
   syncKingdom();
+  updateCountdowns(ui.kingdom);
   readFinishedConstruction();
   fitMeters();
   if (ui.cues) showCues();
@@ -2194,9 +2195,13 @@ setInterval(() => {
   if (!char) return;
   const before = char.hp;
   applyRegen(char);
-  // K2-3: while a construction is under way, its countdown is redrawn each second, and its finish
-  // brings the one quiet read (readFinishedConstruction()).
-  if (char.hp !== before || (economyOpen() && char.kingdom?.construction)) render();
+  if (char.hp !== before) render();
+  // K2-3: while a construction is under way, its countdown is updated in place each second (not
+  // redrawn: the view's markup stays the same), and its finish brings the one quiet read.
+  else if (economyOpen() && char.kingdom?.construction) {
+    updateCountdowns(ui.kingdom);
+    readFinishedConstruction();
+  }
 }, 1000);
 
 setInterval(() => { if (document.visibilityState === 'visible') refreshPlayers(); }, 15000);

@@ -238,14 +238,30 @@ function startBlock(char, s, econ, building) {
   return null;
 }
 
-// The construction under way: what, to what level, and when it finishes by the server's clock.
+// The construction under way: what, to what level, and when it finishes by the server's clock. The
+// countdown and the progress bar are drawn empty, and filled in place by updateCountdowns(), so the
+// view's markup doesn't change from one second to the next: a redraw would otherwise rebuild the whole
+// sheet each second, losing its scroll, focus and nodes.
 function constructionLine(k, c, fmt) {
-  const now = serverNow(k);
-  const left = now == null ? null : c.finishAt - now;
   const total = c.finishAt - c.startedAt;
-  const when = left == null ? '' : left > 0 ? ` Finishes in ${durationText(left)}.` : ' Finishing…';
-  const bar = left == null ? '' : `<progress max="${total}" value="${Math.min(total, Math.max(0, total - left))}" aria-label="${BUILDING_NAME[c.building]} construction"></progress>`;
-  return `<p class="small">${BUILDING_NAME[c.building]}, to level ${fmt(c.toLevel)}.${when}</p>${bar}`;
+  return `<p class="small">${BUILDING_NAME[c.building]}, to level ${fmt(c.toLevel)}. <span class="kcountdown" data-finish="${c.finishAt}"></span></p>`
+    + `<progress class="kprogress" data-finish="${c.finishAt}" max="${total}" aria-label="${BUILDING_NAME[c.building]} construction"></progress>`;
+}
+
+// Fill every construction countdown and progress bar on screen, from the server's clock (K2-3).
+// Called after each redraw, and each second while a construction is under way, instead of a redraw.
+export function updateCountdowns(k, root = document) {
+  const now = serverNow(k);
+  for (const el of root.querySelectorAll('.kcountdown')) {
+    const left = Number(el.dataset.finish) - now;
+    const text = now == null ? '' : left > 0 ? `Finishes in ${durationText(left)}.` : 'Finishing…';
+    if (el.textContent !== text) el.textContent = text;
+  }
+  for (const p of root.querySelectorAll('.kprogress')) {
+    if (now == null) continue;
+    const total = Number(p.max);
+    p.value = Math.min(total, Math.max(0, total - (Number(p.dataset.finish) - now)));
+  }
 }
 
 // The management view's economy (plan 2.7). The buttons carry what the player saw, read when one is
