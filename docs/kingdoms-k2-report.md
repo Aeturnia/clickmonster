@@ -314,7 +314,7 @@ The re-review **resolved K2-DB01 to K2-DB03,** and accepted the fail-closed fix 
 
 ## 2. K2-2: the engine and the functions (authorized by the owner, 2026-11-29)
 
-**Status: at its review gate.** The owner authorized K2-2 on the verified merge of K2-1 ("Merge authorization granted and K2-2 is authorized to proceed pending the successful merge and CI"). `main`'s CI run 46304505329 passed on the merge, `83215b6`.
+**Status: at its review gate, with the review's corrections** (2.7). The owner authorized K2-2 on the verified merge of K2-1 ("Merge authorization granted and K2-2 is authorized to proceed pending the successful merge and CI"). `main`'s CI run 46304505329 passed on the merge, `83215b6`.
 - **Everything ships dormant.** `KINGDOM_ECONOMY` is off and every parameter unset, so the economy is closed in the browser and in both functions as shipped. No balancing value is chosen.
 - **No production step and no deploy.** Netlify publishes the site on merge (2.9 of the plan): the players' banner and the console's multiplier guard (Q7) ship with it, and both work with the deployed `game` v16 and `admin` v9.
 - **Not authorized:** K2-3 and the later stages, any production step, activation and balancing values. Kingdoms stay closed.
@@ -390,9 +390,9 @@ Each condition K2-2's review checks (plan 3.1, section 5, and K2-1's carry-forwa
 | Condition | Where it's shown |
 |---|---|
 | **Q1** seconds to milliseconds | E: "Q1: a start pays … in milliseconds"; KE-3 (`finishAt − startedAt = BUILD_TIME × 1000`) |
-| **Q2** safe arithmetic, `'unlimited'` included | E: "Q2: a huge output … exact" (a `BigInt` reference; the ceiling at the largest safe integer; the state survives JSON); the validator's unsafe output and over-long construction; "a refund that would take a total past the safe range is refused" |
-| **Q3** a K-1 Kingdom told apart from a partial or malformed K-2 state | E: "Q3: a K-1 Kingdom reads as empty"; "Q3: a partial or malformed K-2 state is refused, never repaired" (12 shapes: no settlement, no start, no release, nothing changed); KE-1 (the claim writes K-1's fields; the first save adds the rest) |
-| **Q4** bootstrap, retention as well as cost | E: "Q4: the bootstrap check …" (no first building payable from nothing; the material above its cap; never dropping; gold only; an unlimited cap) |
+| **Q2** safe arithmetic, `'unlimited'` included, and the revision (K2-ENG04) | E: "Q2: a huge output … exact" (a `BigInt` reference; the ceiling at the largest safe integer; the state survives JSON); the validator's unsafe output and over-long construction; "a refund that would take a total past the safe range is refused" |
+| **Q3** a K-1 Kingdom told apart from a partial or malformed K-2 state | E: "Q3: a K-1 Kingdom reads as empty"; "Q3: a partial or malformed K-2 state is refused, never repaired" (21 shapes after K2-ENG03: no settlement, no start, no release, nothing changed); "only a real K-1 Kingdom reads as empty"; KE-1 (the claim writes K-1's fields; the first save adds the rest); **KE-23** (the server-side policy on the real functions) |
+| **Q4** bootstrap, retention as well as cost | E: "Q4: the bootstrap check …" (no first building payable from nothing; one that makes nothing, K2-ENG02; the material above its cap; never dropping; gold only; an unlimited cap) |
 | **Q5** a drop never reduces a stock above its cap | E: "Q5: a material drop adds up to the cap …"; "a kill at the material's cap adds nothing" |
 | **Q6** a clock that runs back | E: "Q6: a request whose time is at or before the clock changes nothing"; "Q6: under a clock that runs back, a start and a cancel apply at the stored clock"; **KE-20** (an admin correction: applied as of the stored clock, the clock not moved back, no production recorded) |
 | **Q7** the guard and the banner ship with `MULT_KEYS` | K2-E1 (the banner, desktop and phone); K2-E2 (v9 and v8: disabled, and the `startEvent` and `setBase` bodies have no `materials` key); K2-E3 (the capability, closed: editable, its notice, sent); K2-E4 (open); K2-E5 (the moderators' line) |
@@ -405,7 +405,7 @@ Each condition K2-2's review checks (plan 3.1, section 5, and K2-1's carry-forwa
 | **5:** an admin level correction applies only from the correction | KE-16 |
 | **5:** a cancel at or after `finishAt` is refused | E: "a cancel at or after the finish time is refused"; KE-7 |
 | **5:** a cancel from outside the Kingdom Zone is refused | KE-8 |
-| **5:** a stale confirmation can't act on replacement state | KE-9 (`plot_changed`, nothing saved). The browser half is K2-3's |
+| **5:** a stale confirmation can't act on replacement state | KE-9 (a start: `plot_changed`, nothing saved); **KE-22** (a cancel). The browser half is K2-3's |
 | **5:** a doubled start starts and charges once, including two at once | E: "a doubled start starts once and charges once"; KE-5 |
 | **5:** a doubled cancel refunds once, exactly what was paid | E; KE-6 |
 | **5:** a delayed duplicate of a start after its cancel is refused | E: "K2-B02a: …"; KE-6 |
@@ -494,3 +494,49 @@ Each condition K2-2's review checks (plan 3.1, section 5, and K2-1's carry-forwa
   - **What happened:** the primary key narrowed to `(day, source)` assumed an empty ledger. Once K2-2's API tests (which run first) left rows in it, the narrower key couldn't be created. The undo then failed too, and the table was left without its key. That failed four check-file tests in the first full run, and the next runs' pgTAP.
   - **The fix:** the mutation now widens the key to `(day, source, resource, amount)`, which still lets two rows share a day, source and resource, and always builds. The undo drops only a key or CHECK that exists. **The migration and the verify file are unchanged.** K2-1's record of the narrowed key (1.7, 1.8) describes the test as it was then.
 - **CI's database job writes `KINGDOM_ECONOMY_TEST=1`** (`.github/workflows/ci.yml`), a workflow change.
+
+### 2.7 Review corrections (the review of `1aa186e`, 2026-11-30)
+
+The review accepted the economy's architecture, the settlement model, the persistence boundary, the construction identities and the ledger's integration. It accepted every decision in 2.2: the technical bounds as provisional implementation constraints, not balancing decisions. It also accepted `BigInt` as an improvement on the plan, and the change to K2-1's key mutation, and verified KE-20 in CI.
+
+**It asked for four corrections, and a missing test.** The owner authorized them all (2026-11-30). For K2-ENG01, the other multipliers keep reading 0 as 1, as they always have.
+
+| Finding | What changed | Its evidence |
+|---|---|---|
+| **K2-ENG01:** a `materials` multiplier of 0 read as 1 (`Number(v) \|\| 1`), while the admin function accepts 0 | **`world-config.js`:** `materials` reads 0 as 0, in the base settings and in events. A missing, empty or unreadable value is still 1. **The other multipliers are unchanged:** 0 still reads as 1, which changing would alter existing gameplay (tracked separately, not authorized). **The banner:** with the economy open, a `materials` of 0 is shown ("Kingdom materials x0"); the others' 0 is still not shown, because it changes nothing | **E:** "a materials multiplier of 0 means 0 …" (base, event, combinations, missing values, and the other five still reading 0 as 1); "with the materials multiplier at 0, an owner's kill drops no material" (base and event). **K2-E6:** the banner, both open, through the new `economyOn()` harness helper. **KE-21:** 0 set through the console's `setBase`; an owner's kill on the real functions drops nothing (the setting is restored after) |
+| **K2-ENG02:** the bootstrap check accepted an affordable first producer that makes nothing | The first producer must also have a level-1 output above 0. Full reachability remains #86's and K-3's | **E (Q4):** every first producer making nothing; and the only affordable one making nothing. Both refused |
+| **K2-ENG03:** the malformed-state check missed states the lifecycle never stores | **Malformed now also:** a construction started after the settled clock; one due at or before the settled clock and still pending; one of no duration; any ownership structure other than K-1's (`{ plot: { x, y } on the map, claimedAt }`, plus the economic fields), arrays and unknown fields included. **Settlement no longer completes an overdue construction**: it is refused, never finished or rewritten. A start whose time is past the settled clock is a programming error, refused before anything is written (the server always settles first) | **E (Q3):** 21 malformed shapes, each refused by settlement, start and release, and unchanged; "only a real K-1 Kingdom reads as empty" (7 shapes). **KE-23**, the whole server-side policy on the real functions: a Kingdom with an overdue construction is kept exactly as stored through an action, a read and a fight won (with no material); start, cancel and release are refused; the correction is refused; staff see `malformed: construction`; the ledger records nothing |
+| **K2-ENG04:** `rev += 1` could pass the safe range from a valid state | **A start needs room for two:** its own revision and its finish's (`rev ≤ MAX_SAFE_INTEGER − 2`). Otherwise it's refused, before anything is charged. A construction pending at the last revision is malformed, so a finish never overflows. A cancel then always has room | **E:** "the revision never passes the safe range": at `MAX` and `MAX − 1`, the start is refused and nothing is charged or changed; at `MAX − 2`, start then finish, or start then cancel, end exactly at `MAX`. **E (Q3):** a construction pending at `MAX` is malformed |
+| **The stale cancel** (plan section 5's criterion, beside KE-9's start) | A test | **KE-22:** a cancel confirmed on the old plot, after a release, a reclaim and a new construction, is `plot_changed`. A cancel naming the old construction on the new plot is `kingdom_changed`. Nothing saved; the new construction untouched |
+
+**Mutation checks for the corrections** (local; each correction undone, the tests aimed at it run, then restored; the originals pass):
+
+| Undone | Caught by |
+|---|---|
+| R1: `materials` reads 0 as 1 again | 2: both ENG01 engine tests |
+| R2: the banner hides a `materials` 0 again | K2-E6 |
+| R3: a first producer may make nothing | Q4 |
+| R4: no check against the settled clock | Q3 |
+| R5: a construction of no duration allowed | **Not separately caught, and can't be:** the clock checks already imply it (it must start at or before the settled clock and finish after it). The check is kept as a stated redundancy |
+| R6: any object reads as a K-1 Kingdom | "only a real K-1 Kingdom …", and Q3 |
+| R7: a start without room for the revision | ENG04 |
+| R8: a construction at the last revision well formed | Q3 |
+
+**Carried forward** (not K2-2 blockers):
+
+| | Due | What it requires |
+|---|---|---|
+| **A reviewed exceptional-repair procedure** for malformed Kingdoms | Before activation | How staff keep I-1, determine a legitimate refund, keep evidence, and make a version-conscious repair under explicit authorization. No unrestricted repair bypass, and no automatic repair |
+| **K2-2-Q1: refund headroom** | K-3 and K2-4 | A cancel whose full refund would pass the safe range is refused (tested). K-3 chooses costs and caps with headroom for refunds; K2-4 considers corrections made while a refund is owed. A full refund is never reinterpreted as a partial one without the owner's authorization |
+| **K2-2-Q2: closing and reopening an activated economy** | Before activation | The switch is a release gate. Reopening after a closure would credit the closed interval (2.5). Before activation, decide whether it is also an operational pause, and what reopening means |
+| **K2-2-Q3: the validation cache** | When configuration is loaded otherwise | `economyOpen()` caches by the configuration object. The shipped and test configurations are frozen; any future loading must keep configurations immutable or invalidate the cache |
+| **The technical bounds** (2.2) | K-3 and #86 | `MAX_BUILDING_LEVEL ≤ 1000` is an implementation constraint, not a ratified maximum. #86 accounts for the level-100 material tables in high-level and procedural zones |
+
+**The review's qualification of KE-19:** it shows a rejected ledger write handled, not a response lost after a successful commit. That the ledger write is never retried is shown by the code (`flushLedger()`, one call).
+
+### 2.8 Evidence for the corrections (local, the owner's laptop, 2026-11-30)
+
+- **The engine suite,** three times: **156 of 156** (152, plus 4).
+- **`npm run test:db`, both switches open,** after a reset: pgTAP **360 of 360**; API tests **111 passed**, 7 opt-in skipped. KE-20 to KE-23 passed. **KE-20's first local run** (it had been shown only in CI, 2.4).
+- **The browser suite:** three times, with the stack stopped: **371 of 371** (370, plus K2-E6).
+- **Not run again:** the economy-closed and both-closed runs. The corrections change nothing they check: the new API tests are skipped there, as all the economy's open-state tests are.

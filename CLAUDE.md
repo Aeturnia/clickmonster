@@ -80,7 +80,7 @@ Read these first:
     - **Not authorized:** activation, balancing values (`CLAIM_MIN_LEVEL`, `CLAIM_COST`) and K-2's implementation. **Opening Kingdoms is a reviewed code change** in the site and both functions (plan section 3).
   - **The K-2 plan is accepted** (#84: resources, buildings and production): `docs/kingdoms-k2-plan.md`, revision 2, merged as PR #125 (`a31e9a0`, 2026-11-28), with the owner's decisions OD-1 to OD-5 ratified. `main`'s CI run 46176347600 passed.
     - **K2-1, the database (the resource ledger), is accepted and merged:** PR #126 (`83215b6`, 2026-11-29), after its final review at `3f8e6ce`. `main`'s CI run 46304505329 passed. See `docs/kingdoms-k2-report.md`, section 1. The review of `4229232` accepted the design and asked for three verification corrections, K2-DB01 to K2-DB03, which the owner authorized with a test-run lock (2026-11-29; report 1.7). The re-review of `f6fc992` resolved them and asked for one more, K2-DB04: the lock fails closed (report 1.9). Its qualifications K2-1-Q1 to Q5 carry into K2-2, K2-4 and K2-5.
-    - **K2-2, the engine and the functions, is authorized** (2026-11-29) and at its review gate. See the report, section 2. Everything ships dormant (`KINGDOM_ECONOMY` off, every parameter unset).
+    - **K2-2, the engine and the functions, is authorized** (2026-11-29) and at its review gate, with the review's corrections K2-ENG01 to K2-ENG04 (authorized 2026-11-30; report 2.7). See the report, section 2. Everything ships dormant (`KINGDOM_ECONOMY` off, every parameter unset).
     - **Not authorized:** K2-3 and the later stages (each needs its own authorization), any production step, activation and balancing values.
 - **#102, pending rewards delivered exactly once: fixed, deployed, accepted in independent review, and closed as completed** (2026-11-24, on the owner's authorization).
   - **The scope and reports:** `docs/pending-rewards-scope.md` and `docs/pending-rewards-report.md`.
@@ -397,9 +397,9 @@ Read these first:
 ## Testing
 
 ```
-npm test                 # engine, entrance file checks, the first-paint tripwire, the public pages, news rules, the news page handler, the town rule, the log rules, the session rule, the pending-rewards staging rule, the Kingdom rules, the Kingdom economy and the database test lock (152)
-npm run test:ui          # browser UI tests: Playwright + axe, against a fake backend (370)
-npm run test:db          # database (pgTAP, 360: news 42, pending rewards 40, Kingdoms 140, the resource ledger 138) and API/function/recovery/session/pending-rewards/Kingdom-check/resource-ledger-check/Kingdom/Kingdom-economy tests (108, plus 7 opt-in: 1, the 4 closed-state checks and the 2 economy-closed checks), one run at a time (tests/db/run.mjs) on the LOCAL Supabase stack, with Mailpit
+npm test                 # engine, entrance file checks, the first-paint tripwire, the public pages, news rules, the news page handler, the town rule, the log rules, the session rule, the pending-rewards staging rule, the Kingdom rules, the Kingdom economy and the database test lock (156)
+npm run test:ui          # browser UI tests: Playwright + axe, against a fake backend (371)
+npm run test:db          # database (pgTAP, 360: news 42, pending rewards 40, Kingdoms 140, the resource ledger 138) and API/function/recovery/session/pending-rewards/Kingdom-check/resource-ledger-check/Kingdom/Kingdom-economy tests (111, plus 7 opt-in: 1, the 4 closed-state checks and the 2 economy-closed checks), one run at a time (tests/db/run.mjs) on the LOCAL Supabase stack, with Mailpit
 npx playwright install chromium   # once
 ```
 
