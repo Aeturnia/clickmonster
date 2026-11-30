@@ -234,6 +234,33 @@ test('K6-8 a correction on its way: a second press sends nothing', async () => {
   await done(ctx);
 });
 
+test('K6-12 values typed for one Kingdom are cleared when the hero is read again with another; kept for the same one', async () => {
+  const ctx = await console_();
+  const { page, backend } = ctx;
+  const heal = async () => {
+    await page.click('[data-a="quick"][data-v="heal"]');
+    await page.waitForFunction(() => !document.querySelector('[data-a="quick"].pending'));
+    await settle(page);
+  };
+  // The control: a quick fix reads the hero again, with the same Kingdom; what was typed stays.
+  await page.fill('#kc-ore', '40');
+  await heal();
+  assert.equal(await page.getAttribute('#kcorrect', 'data-plot'), String(PLOT_ID));
+  assert.equal(await page.inputValue('#kc-ore'), '40', 'kept for the same Kingdom');
+  // Released and claimed again behind the console (another instance and revision); a quick fix reads
+  // the hero again: the form now names the new Kingdom, and the 40 typed for the old one is gone.
+  backend.plots.find((pl) => pl.character_id === 'char-player').id = 777;
+  backend.heroes[ACCOUNTS.player.id].kingdom.rev = 5;
+  await heal();
+  assert.equal(await page.getAttribute('#kcorrect', 'data-plot'), '777');
+  assert.equal(await page.getAttribute('#kcorrect', 'data-rev'), '5');
+  assert.equal(await page.inputValue('#kc-ore'), '', 'cleared');
+  await submitCorrection(page);
+  assert.match(await page.textContent('#kcorrect-error'), /Fill in at least one value/);
+  assert.deepEqual(corrections(backend), [], 'nothing was sent for the new Kingdom');
+  await done(ctx);
+});
+
 // ------------------------------------------------------------ the resource ledger (K2-1-Q3, Q4)
 test('K6-9 the ledger\'s totals are exact past the safe range, by source and by day, with what a day means', async () => {
   const ledger = [

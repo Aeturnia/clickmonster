@@ -699,6 +699,12 @@ test('KE-25 K2-2-Q1: no correction may leave too little room to refund the const
   assert.match(overGold.body.error, /no room to refund/);
   assert.equal((await heroRow('e4')).data.kingdom.stock.ore, MAX - paid.ore - 5);
   assert.equal((await heroRow('e4')).data.gold, MAX - paid.gold - 5);
+  // Gold already past the room (stored so), sent unchanged with another edit, as the hero editor
+  // sends it: only a changed value is checked, so the edit goes through.
+  await setHero('e4', (c) => { c.gold = MAX - paid.gold + 1; c.lastActionAt = 0; });
+  const unchanged = await staffCall('update', { id: users.e4.charId, patch: { gold: MAX - paid.gold + 1, xp: 5 } });
+  assert.equal(unchanged.status, 200, JSON.stringify(unchanged.body));
+  await setHero('e4', (c) => { c.gold = MAX - paid.gold - 5; c.lastActionAt = 0; });
   // Exactly the room: accepted, and the cancel still refunds in full.
   assert.equal((await correct('e4', { stock: { ore: MAX - paid.ore } })).status, 200);
   assert.equal((await staffCall('update', { id: users.e4.charId, patch: { gold: MAX - paid.gold } })).status, 200);

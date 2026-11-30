@@ -290,7 +290,8 @@ async function updatePlayer(staff: Staff, id: string, patch: any) {
     for (const r of RESOURCES) {
       if (changes[`kingdom.stock.${r}`] && !Number.isSafeInteger(c.kingdom.stock[r] + owed[r])) throw new AdminError(REFUND_ROOM);
     }
-    if (changes.gold && !Number.isSafeInteger(c.gold + owed.gold)) throw new AdminError(REFUND_ROOM);
+    // `#edit` sends the gold whether or not it changed: only a changed value is checked.
+    if (changes.gold && changes.gold[0] !== changes.gold[1] && !Number.isSafeInteger(c.gold + owed.gold)) throw new AdminError(REFUND_ROOM);
   }
   if (patch.heal) { c.hp = maxHp(c); changes.heal = true; }
   if (patch.clearBattle) { c.battle = null; changes.clearBattle = true; }

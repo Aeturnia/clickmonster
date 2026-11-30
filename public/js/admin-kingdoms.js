@@ -320,6 +320,14 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
     }
   }
 
+  // The hero's Kingdom changed under the correction form (admin.js, setPlayer()): its typed values
+  // and errors go, so the form starts again for the Kingdom now shown.
+  function forgetCorrection() {
+    st.clearForms.add('kcorrect');
+    delete st.formErrors.kcorrect;
+    if (st.fieldErrors) for (const key of Object.keys(st.fieldErrors)) if (key.startsWith('kc-')) delete st.fieldErrors[key];
+  }
+
   // The resource ledger's read, on the Economy section. Its own number, so an older answer, or one
   // for another sign-in, is dropped. "Unknown action." means a function without it: not retried.
   async function loadLedger() {
@@ -480,5 +488,5 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
   // The section's address: the plot on screen, if any.
   const route = () => { const r = K().recLoading || K().rec; return r ? `#kingdom/${r.x},${r.y}` : '#kingdoms'; }; // the same order as inspecting()
 
-  return { view, load: () => loadList(), loadCap, loadPlot, reset, available, onSubmit, onClick, playerLine, playerEconomy, loadLedger, ledgerView, route };
+  return { view, load: () => loadList(), loadCap, loadPlot, reset, available, onSubmit, onClick, playerLine, playerEconomy, forgetCorrection, loadLedger, ledgerView, route };
 }
