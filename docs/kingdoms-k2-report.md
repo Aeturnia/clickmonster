@@ -543,7 +543,7 @@ The review accepted the economy's architecture, the settlement model, the persis
 
 ## 3. K2-3: the player's interface (authorized by the owner, 2026-11-30)
 
-**Status: at its review gate, with the review's corrections** (3.6). The owner authorized K2-3 on the verified merge of K2-2 ("Following successful merge and green CI the K2-3 is authorized"). `main`'s CI run 46413885148 passed on the merge, `402ea09`.
+**Status: accepted and merged** as PR #128 (`3a7aff2`, 2026-11-30), after its final independent re-review with no blocking findings. `main`'s CI run 46472088213 passed (engine 156, browser 392, pgTAP 360, API 111 with 7 skipped). The review corrections are in 3.6. The re-review's non-blocking observations carry forward: a real-device test of suspend and resume during a construction, before activation; the three bounded finish checks can all be used under a large server-clock regression; a test of the three-check ceiling itself could be added; and the two presentation notes in 3.5. The owner authorized K2-3 on the verified merge of K2-2 ("Following successful merge and green CI the K2-3 is authorized"). `main`'s CI run 46413885148 passed on the merge, `402ea09`.
 - **The client only:** the browser's views and requests. The `game` and `admin` functions, the engine's rules and the database are unchanged.
 - **Dormant:** the economy is closed as shipped, so players see "The Kingdom's economy isn't open yet." in the management view, and nothing else of it. With the economy closed, the views send nothing economic.
 - **The names are final** (OD-4, the owner, 2026-11-30): **Ore, Food, Wood and Essence.**
