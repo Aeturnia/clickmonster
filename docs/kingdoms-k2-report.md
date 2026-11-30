@@ -683,3 +683,116 @@ It corroborated Dot's finding (K2-UI01), and **asked for three corrections. The 
 - **The browser suite,** three times, one run at a time: **392 of 392** (388, plus K5-18, K5-19, K5-20 and K5-20b).
 - **The engine suite,** three times: **156 of 156** (unchanged).
 - **`npm run test:db`** wasn't run locally: nothing the functions import changed. CI runs it.
+
+## 4. K2-4: the admin console (authorized by the owner, 2026-11-30)
+
+**Status: at its review gate.** The owner authorized K2-4 on the verified merge of K2-3 ("Merge authorized and pending green main CI K2-4 authorized"). `main`'s CI run 46472088213 passed on the merge, `3a7aff2`.
+- **The console, and a small, additive part of the `admin` function** (4.2, the first decision). The `game` function, the engine's rules and the database are unchanged.
+- **Dormant:** everything economic in the console follows the `admin` function's economy capability (`meta.kingdoms.economy`). The deployed function, `admin` v9, has none, so with it the console shows, reads and sends nothing economic. K2-5 deploys the function that has it.
+- **Not authorized:** K2-5, any production step, activation and balancing values. Kingdoms stay closed.
+
+### 4.1 What it adds (plan 2.8)
+
+**The player record** (`admin.js`, `viewPlayer()`; `admin-kingdoms.js`, `playerEconomy()`): with the capability, a Kingdom box under the hero's summary:
+- **The economy,** as the function gives it (`economyView()`, K2-2): the stock of each resource, the four buildings' levels, any construction (the building and its level, when it finishes, what it paid, and that a cancel refunds it all), and the revision.
+  - **Open:** settled for this view at the request's time; "Looking saves nothing."
+  - **Closed:** "Shown as stored."
+  - **Malformed:** says so, with the field the engine names, and that every economic change, release included, is refused until it's repaired.
+- **For admins, while the economy is open: "Correct the Kingdom"** (`#kcorrect`).
+  - Each stock and building level has a field. **The fields start blank: a blank field keeps its value, and only what is filled in is sent.** Each field's hint says what the value is now.
+  - A building under construction can't be corrected (plan 2.8): its field is disabled, with the reason.
+  - **The form carries the Kingdom as shown:** its ownership instance (`data-plot`, from the record's new `kingdomPlot`) and its settled revision (`data-rev`). The correction names both.
+  - **Sent once, never retried.** A refusal because the Kingdom changed (`plot_changed`, `kingdom_changed`) reads the hero again, so the record and the form show the Kingdom as it now is, and clears what was typed; the admin looks, and corrects again if they still mean it. Any other refusal stays in the form with its message.
+  - **Single-flight:** a second press while it's on its way sends nothing (the form's pending key, as every admin form).
+  - **The sign-in:** an answer that arrives after the sign-in ended is not followed up, as K1-4's changes.
+- **While closed:** "Corrections open with the Kingdom economy." No form. **Moderators** see the economy, and no form.
+
+**The plot record** (the Kingdoms section): with the capability, the same economy block under a claimed plot whose hero's record matches it.
+
+**The Economy section:** with the capability, **"Kingdom resources"**, the resource ledger's last 14 days (UTC days):
+- **By source:** each source's total of each resource (production, Essence from monsters, refunds, construction, staff corrections, forfeits on release).
+- **Net change by day:** each day's total of each resource, newest first.
+- **Exact (K2-1-Q3):** see 4.2.
+- **What a day means (K2-1-Q4),** said on the page: production is counted on the day its settlement was saved, not the days it built up over (three days away show on one day); the ledger is best effort, so nothing unsaved or doubled is recorded, but an entry of either sign can be missing and a total can be off in either direction; revocations and deleted heroes aren't recorded.
+- **While closed:** the ledger is read and shown, and the page says nothing is recorded while the economy stays closed.
+- **A failed read** shows its message, with Try again. **An answer not in the promised form** (an amount that isn't decimal text, an unknown source or resource) is refused whole: no totals are shown. **"Unknown action."** says the server doesn't offer the ledger, and isn't retried.
+
+**The `admin` function** (`supabase/functions/admin/index.ts`):
+- **`resourceLedger`** (all staff): the resource ledger's rows for the last `days` (1 to 31; otherwise 14), as `{ days, since, rows }`. **`amount` is selected as `amount::text`,** so it leaves the database as decimal text and is never parsed by the function. A day has at most 24 rows (the primary key: 6 sources by 4 resources), so 31 days stay well inside PostgREST's row limit.
+- **`player`** also returns `kingdomPlot`: the claimed plot the hero holds now (`id`, `x`, `y`), or `null`.
+- **A correction names its Kingdom:** `patch.kingdom` must carry `plot` (the ownership instance) and `rev` (the settled revision). The function checks the plot the hero holds now, as `kingdomStart` does (`plot_changed`), settles, then compares the revision (`kingdom_changed`). Either is a 409 with its `reason`, and nothing is applied. Without both, the correction is refused (400).
+- **Refund headroom (K2-2-Q1):** while a construction is under way, no stock correction may leave `stock + paid` past `Number.MAX_SAFE_INTEGER` for a resource, and no gold edit may leave `gold + paid.gold` past it. Otherwise the cancel's full refund would be refused (`sumSafe()`), so the construction couldn't be cancelled. Refused with "That leaves no room to refund the construction under way if it's cancelled…"; exactly the room is allowed.
+- **`AdminError` carries an optional `reason`,** sent beside `error`.
+
+**Shared:** `BUILDING_NAME` moves to `public/js/data/kingdom-economy.js`, beside `RESOURCE_NAME`, so the console doesn't import the game's views; `kingdom-ui.js` re-exports it.
+
+**The fake backend** (`tests/ui/harness.mjs`) mirrors the function: with `adminEconomy`, the records carry `economy` and `kingdomPlot`, corrections are checked as the function checks them (closed, the identity, settled first, the building under construction, the headroom) and recorded in `adminCorrections`, and `resourceLedger` answers from `new FakeBackend({ resourceLedger })`, or "Unknown action." without the capability.
+
+### 4.2 Decisions made in K2-4, for the review
+
+| Decision | Why |
+|---|---|
+| **A new read-only `admin` action, `resourceLedger`,** in a stage the plan calls the console's | **Implied by the plan, but a server change:** the ledger's reads are K2-4's (plan 2.8, report 2.5), and `resource_ledger` is readable by `service_role` only (K2-1), so the console can only reach it through the `admin` function. It is additive (a new action, and `kingdomPlot` on `player`), read-only, for staff, and deploys with K2-5's Gate C like the rest of K2-2's `admin` |
+| **The capability's version stays 1** | `meta.kingdoms.economy.version` 1 is reported only by the K2-2 function, which has never been deployed. No function reporting version 1 without `resourceLedger` and the correction's identity was ever live, so there's nothing for the console to tell apart |
+| **Exact totals as decimal text and `BigInt`** (K2-1-Q3) | PostgREST sends a `bigint` as a JSON number, which JavaScript parses into a double: a total past `2^53` would be rounded silently in the function or the browser. `amount::text` keeps every digit to the browser, which sums with `BigInt` and groups the digits itself (`bigText()`), never through `Number` or `toLocaleString()` of a Number. `count` is an `int`, safe as it is |
+| **A correction names its Kingdom, and is refused if it changed** | The values are absolute. Without an identity, a correction prepared against one Kingdom could be applied to the one the hero holds after a release and a new claim, or after a construction started or finished. The same pattern as `kingdomStart` (K2-B02, K1-DB01) |
+| **The values are absolute, and replace what the Kingdom holds when saved** | Settled first (K2-2), so production up to the save counts, then the corrected stock replaces it; the difference is ledgered as `admin_correction`. The form says so. A delta would be ambiguous against a stock that keeps moving |
+| **Blank fields keep their values** | The console keeps what was typed across redraws. A form pre-filled with the current values would, after the hero was read again (a quick fix, say), restore the older numbers over the newer ones, and a save would quietly undo the production since. Blank fields send only what the admin typed |
+| **No confirmation question** for a correction | The hero editor's other fields have none; a correction is admin-only, named, audited and ledgered. It changes nothing a player can't be given back the same way |
+| **Refund headroom checks the stored construction, and gold edits too** | A Kingdom correction is settled first, so a construction that has finished is gone. A gold-only edit isn't settled (plan 2.5), so a construction past its finish but not yet settled still counts: the stricter reading, and it only refuses a value within `paid.gold` of the limit |
+| **The ledger read answers while the economy is closed** | It is a read, and the ledger is empty while dormant (plan 2.9); the console shows it read-only and says so. Corrections stay refused while closed (K2-2) |
+| **The economy box sits on the player record, not inside "Edit hero"** | Its own form, its own pending key and its own identity: an ordinary hero save never becomes a correction, and never settles a Kingdom (plan 2.5) |
+
+### 4.3 Traceability (plan 2.8; K2-1-Q3, Q4; K2-2-Q1)
+
+| Criterion | Test |
+|---|---|
+| **Admin v9 (no economy capability): nothing economic is shown, read or sent** | K6-1 (no economy on either record, no ledger, no `resourceLedger` request, no `patch.kingdom` in any edit) |
+| **Closed:** shown as stored, read-only; no correction offered; the ledger read and said to be closed | K6-2; on the local stack, `kingdom-economy-closed.test.mjs` (a correction naming its Kingdom exactly is still refused while closed; the ledger read answers) |
+| **Open, an admin:** only the fields filled in are sent, with the Kingdom as shown; applied, read again, audited | K6-3; on the local stack KE-16, KE-20, KE-23 (now naming their Kingdom), KE-24 |
+| Moderators see the economy, and correct nothing | K6-4 |
+| **A Kingdom changed since it was seen** (`kingdom_changed`, `plot_changed`): refused, read again, nothing sent again | K6-5; on the local stack **KE-24** (a release and new claim; a construction started; no identity at all) |
+| A building under construction can't be corrected | K6-6; KE-16 |
+| **K2-2-Q1, refund headroom:** one past the room refused, exactly the room accepted, and the cancel then refunds in full | K6-6; **KE-25** (stock and gold, then the cancel, to `Number.MAX_SAFE_INTEGER` exactly) |
+| A malformed Kingdom: said so on both records; no correction | K6-7; KE-23 |
+| A second press while a correction is on its way sends nothing | K6-8 |
+| **K2-1-Q3, exact totals:** past the safe range, across the database, PostgREST, the function and the browser | **KE-26** (a day's total of 9007199254740993 arrives as that text); K6-9 (9007199254740991 + 2 shown as 9,007,199,254,740,993); `tests/admin-kingdom-economy.test.mjs` (the arithmetic, to the largest `bigint` and beyond) |
+| **K2-1-Q4, the accounting day and best effort,** said to staff | K6-9 (the page's notes; never "never overcount") |
+| The ledger's window | KE-26 (3 days includes a row two days back; 2 days doesn't; out-of-range days give 14); K6-9 (a row 40 days back isn't shown) |
+| An unreadable or failed ledger answer shows no totals; Try again | K6-10 |
+| Layout at 320 and 1440 px, axe | K6-11 (the player record, the plot record and the Economy section), and the screens (4.4) |
+
+### 4.4 Evidence (local, the owner's laptop, 2026-11-30)
+
+- **The browser suite,** three times, one run at a time: **403 of 403** each time (392, plus the 11 K2-4 tests, K6-1 to K6-11).
+- **The engine suite,** three times: **160 of 160** each time (156, plus the 4 tests of the ledger's arithmetic).
+- **`npm run test:db`** with both switches open: three times, one run at a time: **pgTAP 360 of 360, and API tests 114 passed with 7 opt-in skipped,** each time (111, plus KE-24 to KE-26).
+  - **A slip in the first run:** KE-25 used hero e2, which KE-14 deletes earlier in the file, so it failed there (it passed alone). It uses e4 now (`3e94c88`); the guard under test wasn't involved.
+- **The economy-closed check** (`KINGDOMS_TEST=1` only, `KINGDOM_ECONOMY_EXPECT_CLOSED=1`): **pgTAP 360 of 360, and API tests 90 passed with 31 skipped** (the economy's open-state tests skip; the closed checks run, including the correction naming its Kingdom exactly and the ledger read). Afterwards `supabase/functions/.env` was put back to both lines; it is ignored by Git.
+- **Mutation checks** (local, never committed: each guard undone, the tests aimed at it run, then restored from the commit), one at a time:
+
+  | Undone | Caught by |
+  |---|---|
+  | M1 (console): the economy shown without the capability (admin v9) | K6-1 |
+  | M2 (console): a blank field sent as 0 | K6-3 |
+  | M3 (console): ledger totals summed as Numbers | K6-9 |
+  | M4 (console): the correction sent without its Kingdom | K6-3 |
+  | M5 (console): a `kingdom_changed` refusal not followed by a read of the hero | K6-5 |
+  | S1 (`admin`): the ledger's amount selected as a number, not `amount::text` | KE-26 |
+  | S2 (`admin`): a gold edit's refund headroom not checked | KE-25 |
+  | S3 (`admin`): a stock correction's refund headroom not checked | KE-25 |
+  | S4 (`admin`): the correction's ownership instance not checked | KE-24 |
+  | S5 (`admin`): the correction's revision not checked | KE-24 |
+
+  - **The server mutations run against the local stack,** whose edge runtime doesn't pick up a changed file by itself. **S1's first run "survived" for that reason:** the runtime was still serving the unchanged function. Each mutation since restarts the runtime's container before its tests, and again after the file is restored; S1 was then caught. The full `test:db` runs above came after the last restore.
+  - **Not mutated, as equivalent:** the console's own refusal to submit a correction for a moderator (`canCorrect()`). The form is never drawn for one, and the function refuses them (`requireAdmin`).
+
+- **Screens and axe:** the player record, the plot record and the Economy section, full page, at 320, 390, 768, 1024 and 1440, with the economy open, a construction under way and a ledger whose total passes the safe range. From `3a7aff2` (before: the console shows no economy) and from this branch (after). **axe: 0 violations of any impact, on all 30 screens; no sideways scroll.** Kept with the local evidence (`Documents/monstra-regna-evidence/k2-4-2026-11-30/`, `before/` and `after/`, each with `summary.json`).
+
+### 4.5 Not done in K2-4, and limits
+
+- **No production step and no deploy.** The `admin` function's new action and checks deploy with K2-5's Gate C, which needs its own authorization.
+- **Corrections can't touch a construction,** the plot, or whether there is a Kingdom (plan 2.8, I-1); the revoke stays K1-4's.
+- **The ledger shows 14 days;** the function allows up to 31. A longer history, or exports for #86, would be a later change.
+- **The ledger's days are the database's dates** (`current_date`, as the gold ledger's), UTC under Supabase's default time zone, and the function's window is counted in UTC days. The page says "UTC days"; production's time zone setting wasn't inspected, and should be at K2-5.
+- **Real devices and screen readers** aren't verified, as for every stage: owed before activation.
