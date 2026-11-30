@@ -313,3 +313,18 @@ test('K5-14 Cancel names the construction shown when it was pressed, even if it 
   clean(ctx);
   await ctx.context.close();
 });
+
+test('K5-15 the finish read is made once for a construction: if it fails, it isn\'t retried on every redraw', async () => {
+  const c = (t) => ({ id: ID, building: 'farm', toLevel: 1, startedAt: t - 60_000, finishAt: t + 2000, paid: COST.farm[1] });
+  const ctx = await game({ kingdom: economy({ construction: c, rev: 1 }) });
+  const { page, backend } = ctx;
+  await openSheet(page);
+  const states = gameCalls(backend, 'state').length;
+  backend.failNext('state', 503, 'Unavailable.');
+  await page.waitForFunction(() => /Finishing…/.test(document.body.textContent), null, { timeout: 15000 });
+  await page.waitForTimeout(4500); // four or five redraws, one a second
+  assert.equal(gameCalls(backend, 'state').length, states + 1, 'one read, and no retry loop');
+  assert.match(await sheetText(page), /Finishing…/, 'it says so until the next answer');
+  assert.ok(ctx.page.errors.length === 0);
+  await ctx.context.close();
+});
