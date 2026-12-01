@@ -13,10 +13,11 @@
 // for, taken from the record on screen before the confirmation (K1-DB01). It is never retried, and
 // never sent with a replacement: a refusal (a 409 when the plot has changed) reads the plot again
 // and leaves the next step to the staff member.
+import { economyBlock, correctionFields, readCorrection, checkLedger, ledgerSection } from './admin-kingdom-economy.js';
 import { ask } from './confirm.js';
 
 const SIZE = 100; // the Kingdom Lands are 100 x 100 (data/kingdoms.js KINGDOM_SIZE)
-const FORMS = new Set(['kp-find', 'kp-search', 'kp-revoke', 'kp-reserve', 'kp-unreserve']);
+const FORMS = new Set(['kp-find', 'kp-search', 'kp-revoke', 'kp-reserve', 'kp-unreserve', 'kcorrect']);
 
 export function setupKingdoms({ st, call, toast, render, esc, field, input, dataTable, isAdmin, pushRoute, when, fmt, showTab }) {
   // Per sign-in. Each read is numbered: an answer is used only while its read is still the latest of
@@ -24,12 +25,24 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
   // The state object is also the sign-in's identity: a request or a confirmation started from one
   // state does nothing further once another has replaced it (the K1-4 review, K1-ADM01). The
   // changes in flight are its own (pending), so none can carry over to the next staff member.
-  const fresh = () => ({ cap: null, q: '', list: null, listError: null, rec: null, recError: null, recLoading: null, plotSeq: 0, listSeq: 0, capSeq: 0, pending: new Set() });
+  const fresh = () => ({
+    cap: null, q: '', list: null, listError: null, rec: null, recError: null, recLoading: null, plotSeq: 0, listSeq: 0, capSeq: 0, pending: new Set(),
+    // K2-4: the resource ledger's read, numbered like the others.
+    ledger: null, ledgerError: null, ledgerUnsupported: false, ledgerSeq: 0,
+    // K2-ADM02: the hero record a correction's re-read couldn't replace. It is known to be out of
+    // date, so no correction is offered on it until the hero is read again (any newer record is
+    // another object).
+    staleRecord: null,
+  });
   st.kingdoms = fresh();
   const K = () => st.kingdoms;
   const available = () => !!K().cap;
   const isOpen = () => K().cap?.open === true;
   const canChange = () => available() && isOpen() && isAdmin();
+  // The economy's capability (K-2, plan 2.8): reported inside `meta.kingdoms` by an `admin` function
+  // that has the economy; absent from admin v9. Without it, nothing economic is shown or asked for.
+  const econCap = () => K().cap?.economy || null;
+  const canCorrect = () => !!econCap()?.open && isAdmin();
   const plotKey = (x, y) => `kingdom:${x},${y}:`;
   const busyPlot = (x, y) => [...K().pending].some((key) => key.startsWith(plotKey(x, y)));
   // The plot on screen (or being read): a change's recovery reads its plot again only if it still is.
@@ -44,7 +57,7 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
   function reset() {
     st.kingdoms = fresh();
     for (const id of FORMS) delete st.formErrors[id];
-    if (st.fieldErrors) for (const id of Object.keys(st.fieldErrors)) if (id.startsWith('kp-')) delete st.fieldErrors[id];
+    if (st.fieldErrors) for (const id of Object.keys(st.fieldErrors)) if (id.startsWith('kp-') || id.startsWith('kc-')) delete st.fieldErrors[id];
     for (const id of FORMS) st.clearForms.add(id);
   }
 
@@ -52,8 +65,9 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
   // its way is dropped, nothing more is asked, and the section closes (K1-ADM03). Closed is not
   // gone: a function that reports Kingdoms closed keeps the section, read-only.
   function lose(s) {
-    s.plotSeq++; s.listSeq++;
+    s.plotSeq++; s.listSeq++; s.ledgerSeq++;
     s.rec = null; s.recLoading = null; s.recError = null; s.list = null; s.listError = null;
+    s.ledger = null; s.ledgerError = null;
     if (st.tab === 'kingdoms') showTab('dashboard');
     else render();
   }
@@ -78,8 +92,10 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
     } catch { /* no capability */ }
     if (K() !== s || s.capSeq !== seq) return; // another sign-in, or a newer read of meta
     const had = !!s.cap;
+    const hadEconomy = !!s.cap?.economy;
     s.cap = cap;
     if (had && !cap) lose(s);
+    else if (hadEconomy && !cap?.economy) { s.ledgerSeq++; s.ledger = null; s.ledgerError = null; render(); }
   }
 
   async function loadPlot(x, y, { focus = false } = {}) {
@@ -93,7 +109,7 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
     try {
       const r = await call('kingdomPlot', { x, y });
       if (!current()) return;
-      s.rec = { x, y, plot: r.plot || null, owner: r.owner || null, kingdom: r.kingdom || null };
+      s.rec = { x, y, plot: r.plot || null, owner: r.owner || null, kingdom: r.kingdom || null, economy: r.economy || null };
     } catch (e) {
       if (!current()) return;
       s.rec = null;
@@ -163,6 +179,8 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
         <p class="small">Ownership ${plot.id}.</p>
         ${matches ? '' : `<p class="field-msg bad" role="alert">The hero’s record ${recorded ? `puts their Kingdom on plot ${recorded.x}, ${recorded.y}` : 'has no Kingdom'}, which doesn’t match this plot. The I-1 check (supabase/checks/kingdom_verify.sql) reports this.</p>`}`;
       if (canChange() && owner) act = changeForm('kp-revoke', 'revoke', x, y, { plot: plot.id, char: owner.id, name: owner.name }, 'Revoke Kingdom', 'The plot is freed and the hero loses their Kingdom. It is recorded in the audit log.', 'danger');
+      // K2-4: the Kingdom's economy, as the function settled it for this view (plan 2.8).
+      if (econCap() && owner && matches) what += economyBlock(s.rec.economy, { esc, fmt, when, dataTable, idPrefix: 'kp' });
     }
     return `<section class="box" aria-labelledby="kp-title"><h3 id="kp-title" tabindex="-1">Plot ${x}, ${y}</h3>
       ${what}
@@ -223,6 +241,160 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
     const p = c?.kingdom?.plot;
     if (!available() || !p) return '';
     return `<p class="small">Kingdom on plot ${p.x}, ${p.y}. ${plotButton(p.x, p.y, 'See the plot')}</p>`;
+  }
+
+  // ------------------------------------------------------------ the economy (K2-4; plan 2.8)
+  // On the player record: the Kingdom's economy, and for admins while the economy is open, its
+  // correction. Nothing without the capability (admin v9): no block, no form, no economic field.
+  function playerEconomy(rec) {
+    if (!econCap() || !rec?.player?.data?.kingdom) return '';
+    const e = rec.economy;
+    const block = economyBlock(e, { esc, fmt, when, dataTable, idPrefix: 'pk' });
+    if (!block) return '';
+    return `<section class="box" aria-labelledby="pk-econ-box">
+      <h2 id="pk-econ-box">Kingdom</h2>${block}${correctionBox(rec)}</section>`;
+  }
+
+  function correctionBox(rec) {
+    if (!isAdmin()) return '';
+    const e = rec.economy;
+    if (!econCap().open) return '<p class="note">Corrections open with the Kingdom economy.</p>';
+    if (!e?.state) return ''; // malformed: the block says so, and nothing is offered
+    const plot = rec.kingdomPlot;
+    if (!plot) return '<p class="field-msg bad" role="alert">No claimed plot is recorded for this hero, so their Kingdom can’t be corrected. The I-1 check (supabase/checks/kingdom_verify.sql) reports this.</p>';
+    if (K().staleRecord === rec) {
+      const busy = K().pending.has('kcorrect');
+      return `<h3 id="kc-title">Correct the Kingdom</h3>
+        <p class="field-msg bad" role="alert">This hero couldn’t be read again after the last correction, so what is shown may be out of date. Reload the hero before correcting the Kingdom.</p>
+        <button type="button" class="btn sm${busy ? ' pending' : ''}" data-a="kpHeroReload" data-v="${esc(rec.player.id)}"${busy ? ' aria-busy="true"' : ''}>Reload the hero</button>`;
+    }
+    // Per sign-in (K2-ADM02): a correction still on its way for an ended sign-in isn't this one's.
+    const pending = K().pending.has('kcorrect');
+    const err = st.formErrors.kcorrect;
+    // The Kingdom as shown: the correction names exactly this (its ownership instance and revision).
+    return `<h3 id="kc-title">Correct the Kingdom</h3>
+      <form id="kcorrect" novalidate data-plot="${esc(plot.id)}" data-rev="${esc(e.state.rev)}" data-hero="${esc(rec.player.id)}" aria-labelledby="kc-title">
+        <p class="note">Fill in only what you are correcting; a blank field keeps its value. A stock you set replaces what the Kingdom holds when you save, production since this view included. The change is recorded in the audit log and the resource ledger.</p>
+        ${correctionFields(e, { field, input, fmt })}
+        <div class="form-foot"><button class="btn primary${pending ? ' pending' : ''}" type="submit"${pending ? ' aria-busy="true"' : ''}>Save correction</button></div>
+        ${err ? `<p class="form-error" id="kcorrect-error" role="alert">${esc(err)}</p>` : ''}
+      </form>`;
+  }
+
+  // A correction: sent once, never retried. A refusal because the Kingdom changed (plot_changed,
+  // kingdom_changed) reads the hero again, so the record shows the Kingdom as it now is, and sends
+  // nothing more: the admin looks, and corrects again if they still mean it.
+  //
+  // The record read after it replaces the one shown. If that read fails, the record shown is out of
+  // date, and the form is withheld until the hero is read again (K2-ADM02). The pending key is this
+  // sign-in's own, so an answer arriving after the sign-in ended can't release the next one's.
+  async function correct(form) {
+    const s = K();
+    const id = 'kcorrect';
+    if (s.pending.has(id)) { toast('Still working on the last request.'); return; }
+    const rec = st.player;
+    const heroId = form.dataset.hero;
+    if (!rec || rec.player.id !== heroId) return;
+    const { kingdom, errors } = readCorrection(form);
+    st.fieldErrors = { ...(st.fieldErrors || {}) };
+    for (const key of Object.keys(st.fieldErrors)) if (key.startsWith('kc-')) delete st.fieldErrors[key];
+    Object.assign(st.fieldErrors, errors);
+    if (Object.keys(errors).length) { render(); document.getElementById(Object.keys(errors)[0])?.focus(); return; }
+    if (!kingdom.stock && !kingdom.levels) { st.formErrors[id] = 'Fill in at least one value to correct.'; render(); return; }
+    const plot = Number(form.dataset.plot);
+    const rev = Number(form.dataset.rev);
+    const mine = () => K() === s;
+    const stillHere = () => mine() && st.player?.player.id === heroId;
+    s.pending.add(id);
+    delete st.formErrors[id];
+    render();
+    let failed = null;
+    try {
+      await call('update', { id: heroId, patch: { kingdom: { plot, rev, ...kingdom } } });
+    } catch (e) {
+      failed = e;
+    }
+    try {
+      if (!mine()) return; // the sign-in ended: nothing is shown or asked for the next one
+      if (failed) st.formErrors[id] = failed.message;
+      else toast('Kingdom corrected.');
+      const changed = failed && (failed.reason === 'plot_changed' || failed.reason === 'kingdom_changed');
+      if ((!failed || changed) && stillHere()) {
+        st.clearForms.add(id);
+        const shown = st.player;
+        try {
+          const fresh = await call('player', { id: heroId });
+          if (stillHere()) st.player = fresh;
+        } catch (e) {
+          if (stillHere()) {
+            toast(e.message, true);
+            if (st.player === shown) s.staleRecord = shown;
+          }
+        }
+      }
+      if (failed?.status === 409 && /economy isn’t open/.test(failed.message)) await loadCap();
+    } finally {
+      s.pending.delete(id);
+      if (mine()) render();
+    }
+  }
+
+  // "Reload the hero", after a correction's re-read failed: read again, and on success the new record
+  // (another object) brings the form back. A failure keeps it withheld.
+  async function reloadHero(heroId) {
+    const s = K();
+    const id = 'kcorrect';
+    if (s.pending.has(id)) return;
+    const mine = () => K() === s;
+    const stillHere = () => mine() && st.player?.player.id === heroId;
+    s.pending.add(id);
+    render();
+    try {
+      const fresh = await call('player', { id: heroId });
+      if (stillHere()) { forgetCorrection(); st.player = fresh; s.staleRecord = null; }
+    } catch (e) {
+      if (stillHere()) toast(e.message, true);
+    } finally {
+      s.pending.delete(id);
+      if (mine()) render();
+    }
+  }
+
+  // The hero's Kingdom changed under the correction form (admin.js, setPlayer()): its typed values
+  // and errors go, so the form starts again for the Kingdom now shown.
+  function forgetCorrection() {
+    st.clearForms.add('kcorrect');
+    delete st.formErrors.kcorrect;
+    if (st.fieldErrors) for (const key of Object.keys(st.fieldErrors)) if (key.startsWith('kc-')) delete st.fieldErrors[key];
+  }
+
+  // The resource ledger's read, on the Economy section. Its own number, so an older answer, or one
+  // for another sign-in, is dropped. "Unknown action." means a function without it: not retried.
+  async function loadLedger() {
+    if (!econCap()) return;
+    const s = K();
+    const seq = ++s.ledgerSeq;
+    const current = () => K() === s && s.ledgerSeq === seq;
+    s.ledgerError = null;
+    try {
+      const r = await call('resourceLedger', { days: 14 });
+      if (!current()) return;
+      const ok = checkLedger(r);
+      s.ledger = ok;
+      s.ledgerError = ok ? null : 'The resource ledger’s answer couldn’t be read, so no totals are shown.';
+    } catch (e) {
+      if (!current()) return;
+      s.ledger = null;
+      if (unknownAction(e)) s.ledgerUnsupported = true;
+      else s.ledgerError = e.message;
+    }
+    render();
+  }
+
+  function ledgerView() {
+    if (!econCap()) return '';
+    const s = K();
+    return ledgerSection({ ledger: s.ledger, error: s.ledgerError, unsupported: s.ledgerUnsupported, open: econCap().open, esc, dataTable });
   }
 
   // ------------------------------------------------------------ changes
@@ -334,6 +506,7 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
       return true;
     }
     if (form.id === 'kp-search') { K().list = null; render(); await loadList(form.querySelector('#kp-q').value.trim()); return true; }
+    if (form.id === 'kcorrect') { if (canCorrect()) await correct(form); return true; }
     if (!canChange()) return true;
     await change(form, form.id.slice(3));
     return true;
@@ -348,11 +521,13 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
       return true;
     }
     if (a === 'kpList') { await loadList(); return true; }
+    if (a === 'kpLedger') { await loadLedger(); return true; }
+    if (a === 'kpHeroReload') { await reloadHero(String(v)); return true; }
     return false;
   }
 
   // The section's address: the plot on screen, if any.
   const route = () => { const r = K().recLoading || K().rec; return r ? `#kingdom/${r.x},${r.y}` : '#kingdoms'; }; // the same order as inspecting()
 
-  return { view, load: () => loadList(), loadCap, loadPlot, reset, available, onSubmit, onClick, playerLine, route };
+  return { view, load: () => loadList(), loadCap, loadPlot, reset, available, onSubmit, onClick, playerLine, playerEconomy, forgetCorrection, loadLedger, ledgerView, route };
 }

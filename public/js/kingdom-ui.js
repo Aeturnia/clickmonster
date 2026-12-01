@@ -8,7 +8,7 @@
 // first.
 import { PLOT_WINDOW, KINGDOM_SIZE } from './data/kingdoms.js';
 import {
-  economyOpen, economyConfig, storageCap, BUILDINGS, PRODUCES, RESOURCES, RESOURCE_NAME, COST_KEYS, UNLIMITED,
+  economyOpen, economyConfig, storageCap, BUILDINGS, PRODUCES, RESOURCES, RESOURCE_NAME, BUILDING_NAME, COST_KEYS, UNLIMITED,
 } from './data/kingdom-economy.js';
 import { readEconomy } from './engine/kingdom-economy.js';
 
@@ -205,7 +205,7 @@ export function viewHeroKingdom({ char, k, cfg, esc, btn, fmt, inZone }) {
 }
 
 // ------------------------------------------------------------ the economy (K2-3; plan 2.7)
-export const BUILDING_NAME = { mine: 'Mine', farm: 'Farm', woodcutter: 'Woodcutter', storehouse: 'Storehouse' };
+export { BUILDING_NAME }; // defined with the resource names, shared with the admin console (K2-4)
 
 // The server's time now: the latest fresh reply's, plus the monotonic time elapsed since it arrived.
 // Never the device's wall clock, which a player or the system can change at any time (K2-UI01).

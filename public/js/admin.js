@@ -99,9 +99,12 @@ async function call(action, args = {}) {
   if (error) {
     let msg = 'Request failed.';
     const status = error.context?.status;
-    try { msg = (await error.context.json()).error || msg; } catch { /* not json */ }
+    let reason;
+    try { const b = await error.context.json(); msg = b.error || msg; reason = typeof b.reason === 'string' ? b.reason : undefined; } catch { /* not json */ }
     if (status == null) throw new Error(`Can't reach the server. ${msg}`);
-    throw Object.assign(new Error(msg), { status }); // the status: a Kingdom change refused as stale is a 409 (K1-4)
+    // The status: a Kingdom change refused as stale is a 409 (K1-4). The reason: a correction refused
+    // because the Kingdom changed since it was seen (K2-4: plot_changed, kingdom_changed).
+    throw Object.assign(new Error(msg), { status, reason });
   }
   // A successful request clears connection problems.
   const before = problems.length;
@@ -346,6 +349,7 @@ function viewPlayer() {
       <p class="small">Gold ${fmt(c.gold)} carried, ${fmt(c.bank)} banked. Kills ${fmt(c.kills)}, deaths ${fmt(c.deaths)}, quests ${fmt(c.questsDone || 0)}, duels won ${fmt(c.pvpWins || 0)}.</p>
       ${kingdoms.playerLine(c)}
     </section>
+    ${kingdoms.playerEconomy(st.player)}
     <section class="box" aria-labelledby="mod-title"><h2 id="mod-title">Moderation</h2>
       <p class="small">${sanctionSummary(p)}</p>
       ${sanctionForm(p, 'sanction')}
@@ -513,7 +517,8 @@ function viewEconomy() {
         const out = rows.filter((r) => r.amount < 0).reduce((a, r) => a + Number(r.amount), 0);
         return [d, `<span class="good">${fmt(inn)}</span>`, `<span class="bad">${fmt(-out)}</span>`, fmt(inn + out)];
       }),
-    })}</section>`;
+    })}</section>
+    ${kingdoms.ledgerView()}`;
 }
 
 // ---- Chat moderation: reports first, each with an inline review of the sender, so a moderator
@@ -724,7 +729,7 @@ async function load(tab = st.tab) {
     }
     if (tab === 'world') st.world = await call('world');
     if (tab === 'hunts') st.hunts = (await call('hunts')).hunts;
-    if (tab === 'economy') { st.economy = await call('economy'); if (!st.stats) st.stats = await call('stats'); }
+    if (tab === 'economy') { kingdoms.loadLedger(); st.economy = await call('economy'); if (!st.stats) st.stats = await call('stats'); }
   } catch (e) { toast(e.message, true); }
   render();
 }
@@ -745,10 +750,20 @@ async function openPlayer(id, { push = true } = {}) {
   window.scrollTo(0, 0);
 }
 
+// The hero's record, read again. The Kingdom correction form is for the Kingdom shown: when the same
+// hero's Kingdom is no longer that one (another ownership instance, or another revision), what was
+// typed for the old one is cleared, so it can't be sent for the new one (K2-4).
+function setPlayer(next) {
+  const was = st.player;
+  if (was && next && was.player.id === next.player.id
+    && (was.kingdomPlot?.id !== next.kingdomPlot?.id || was.economy?.state?.rev !== next.economy?.state?.rev)) kingdoms.forgetCorrection();
+  st.player = next;
+}
+
 async function editPlayer(patch, msg = 'Saved.', formId = null) {
   try {
     await call('update', { id: st.player.player.id, patch });
-    st.player = await call('player', { id: st.player.player.id });
+    setPlayer(await call('player', { id: st.player.player.id }));
     if (formId) { delete st.formErrors[formId]; st.clearForms.add(formId); }
     toast(msg);
   } catch (e) {
@@ -1029,7 +1044,7 @@ async function applySanction(id, form) {
     await call('sanction', { id: playerId, kind, days, reason });
     const fresh = await call('player', { id: playerId });
     const done = kind === 'lift' ? 'Sanctions lifted.' : `${kind === 'warn' ? 'Warning recorded' : `${kind[0].toUpperCase()}${kind.slice(1)} applied ${span}`}.`;
-    if (id === 'sanction') st.player = fresh;
+    if (id === 'sanction') setPlayer(fresh);
     else {
       const rv = st.reviews[id.slice('sanction-r'.length)];
       if (rv) { rv.player = fresh; rv.done = `${done} The report is still open: dismiss it when you're finished.`; }
@@ -1071,10 +1086,10 @@ document.addEventListener('submit', async (e) => {
     if (f.get('zone') !== c.loc.zone || Number(f.get('x')) !== c.loc.x || Number(f.get('y')) !== c.loc.y) {
       patch.loc = { zone: f.get('zone'), x: f.get('x'), y: f.get('y') };
     }
-    await submitting(id, async () => { await call('update', { id: st.player.player.id, patch }); st.player = await call('player', { id: st.player.player.id }); st.clearForms.add(id); toast('Saved.'); });
+    await submitting(id, async () => { await call('update', { id: st.player.player.id, patch }); setPlayer(await call('player', { id: st.player.player.id })); st.clearForms.add(id); toast('Saved.'); });
   }
-  if (id === 'give-item') await submitting(id, async () => { await call('update', { id: st.player.player.id, patch: { addItem: { base: $('#gi-base').value, q: $('#gi-q').value || null } } }); st.player = await call('player', { id: st.player.player.id }); toast('Item given.'); });
-  if (id === 'give-gem') await submitting(id, async () => { await call('update', { id: st.player.player.id, patch: { addGem: { key: $('#gg-key').value, count: $('#gg-n').value } } }); st.player = await call('player', { id: st.player.player.id }); toast('Gems given.'); });
+  if (id === 'give-item') await submitting(id, async () => { await call('update', { id: st.player.player.id, patch: { addItem: { base: $('#gi-base').value, q: $('#gi-q').value || null } } }); setPlayer(await call('player', { id: st.player.player.id })); toast('Item given.'); });
+  if (id === 'give-gem') await submitting(id, async () => { await call('update', { id: st.player.player.id, patch: { addGem: { key: $('#gg-key').value, count: $('#gg-n').value } } }); setPlayer(await call('player', { id: st.player.player.id })); toast('Gems given.'); });
   if (id === 'announce') {
     await submitting(id, async () => { await call('announce', { text: $('#ann-text').value.trim() }); st.clearForms.add(id); toast('Posted.'); });
     load('announce');
