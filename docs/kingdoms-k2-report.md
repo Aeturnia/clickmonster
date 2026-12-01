@@ -686,7 +686,7 @@ It corroborated Dot's finding (K2-UI01), and **asked for three corrections. The 
 
 ## 4. K2-4: the admin console (authorized by the owner, 2026-11-30)
 
-**Status: at its review gate.** The owner authorized K2-4 on the verified merge of K2-3 ("Merge authorized and pending green main CI K2-4 authorized"). `main`'s CI run 46472088213 passed on the merge, `3a7aff2`.
+**Status: at its review gate.** The owner authorized K2-4 on the verified merge of K2-3 ("Merge authorized and pending green main CI K2-4 authorized"). `main`'s CI run 46472088213 passed on the merge, `3a7aff2`. The review of `5a155ff` accepted the architecture and the decisions in 4.2, and asked for three corrections, K2-ADM01 to K2-ADM03; the owner authorized them (2026-11-30). They are in 4.6.
 - **The console, and a small, additive part of the `admin` function** (4.2, the first decision). The `game` function, the engine's rules and the database are unchanged.
 - **Dormant:** everything economic in the console follows the `admin` function's economy capability (`meta.kingdoms.economy`). The deployed function, `admin` v9, has none, so with it the console shows, reads and sends nothing economic. K2-5 deploys the function that has it.
 - **Not authorized:** K2-5, any production step, activation and balancing values. Kingdoms stay closed.
@@ -764,6 +764,9 @@ It corroborated Dot's finding (K2-UI01), and **asked for three corrections. The 
 | The ledger's window | KE-26 (3 days includes a row two days back; 2 days doesn't; out-of-range days give 14); K6-9 (a row 40 days back isn't shown) |
 | An unreadable or failed ledger answer shows no totals; Try again | K6-10 |
 | Layout at 320 and 1440 px, axe | K6-11 (the player record, the plot record and the Economy section), and the screens (4.4) |
+| **K2-ADM01 (4.6): the player record's economy and ownership instance are one snapshot,** even with a release and claim of the same plot between its reads | **KE-28** |
+| **K2-ADM02 (4.6): a correction whose re-read fails withholds the form** until the hero is read again; **the pending correction is its sign-in's own** | **K6-13** (with axe), **K6-14** |
+| **K2-ADM03 (4.6): the ledger's window is bounded at both ends,** and an answer with a day outside it, an inconsistent window or a repeated key shows no totals | **KE-27**; `tests/admin-kingdom-economy.test.mjs`; **K6-15** |
 
 ### 4.4 Evidence (local, the owner's laptop, 2026-11-30)
 
@@ -810,3 +813,40 @@ It corroborated Dot's finding (K2-UI01), and **asked for three corrections. The 
 - **The ledger shows 14 days;** the function allows up to 31. A longer history, or exports for #86, would be a later change.
 - **The ledger's days are the database's dates** (`current_date`, as the gold ledger's), UTC under Supabase's default time zone, and the function's window is counted in UTC days. The page says "UTC days"; production's time zone setting wasn't inspected, and should be at K2-5.
 - **Real devices and screen readers** aren't verified, as for every stage: owed before activation.
+
+### 4.6 Review corrections (the review of `5a155ff`, 2026-11-30)
+
+The review accepted the architecture and every decision in 4.2: the staff-only `resourceLedger` read, the ownership instance on the player record, the correction naming its instance and revision, the capability staying at version 1, blank fields, absolute values, the separate form, no confirmation, the refund headroom, and exact decimal text with `BigInt`. It found K2-1-Q3, K2-1-Q4 and the K2-4 part of K2-2-Q1 satisfied, and the `admin` function's changes in scope, deployable only with K2-5.
+
+It **asked for three corrections. The owner authorized them** (2026-11-30).
+
+| Finding | What changed | Its evidence |
+|---|---|---|
+| **K2-ADM01 (medium):** `getPlayer()` read the hero, then (after the sanctions, the log and the email) the plot it holds, so a release and claim between the two reads could pair one Kingdom's economy with another's ownership instance. With the revisions equal, a correction naming both would pass both checks and change a Kingdom the admin hadn't seen | **One snapshot** (`heroWithPlot()`): the hero, its claimed plot, then the hero's `version` again. Every change of ownership (claim, release, revoke) saves the hero with a new version in the same transaction, so an unchanged version proves the two reads describe one Kingdom. If it moved, the three reads are made again, up to three times; then the record is refused (409, "The player just acted. Reload and try again."), as an edit is. The other reads come after. No migration | **KE-28,** on the local stack, deterministic: a transaction holds `kingdom_plots` (`lock table … in access exclusive mode`), then commits a release and a claim **of the same plot under a new instance,** with the Kingdom's 100 Ore emptied and the revision unchanged (0). The record is asked for while it's held, so its hero is read before the commit and its plot after (the request waits more than 500 ms). It must show the new instance with 0 Ore, and a correction naming it then applies. **On `5a155ff`'s function it failed: the new instance with the old 100 Ore** |
+| **K2-ADM02 (medium):** if the read after a refused correction failed, the record known to be out of date stayed, and the form could be sent again from it. And the correction's pending key was in the console's shared `st.pendingForms`, deleted in a `finally` before the sign-in was checked, so an answer arriving after a new sign-in could release that sign-in's own correction | **A failed re-read marks that record out of date** (`staleRecord`, the record object itself): no form is drawn on it, but an alert and **"Reload the hero"**. A successful read (that button, or any other way the hero is read again) is another object, so the form comes back, for the Kingdom as it now is, and empty. This applies after an applied correction too: its record is also out of date. **The pending key is the sign-in's own** (`K().pending`, replaced at sign-in and sign-out, as K1-4's plot changes), so an old answer can't touch the next sign-in's | **K6-13:** refused (`kingdom_changed`) and the re-read fails: no form, the alert, axe 0; Reload fails too: still withheld; Reload succeeds: the form, at revision 5, empty; then an applied correction whose re-read fails: withheld again; two corrections sent in all. **K6-14:** a correction held; sign-out and sign-in; the new sign-in's form isn't pending; its own correction held; the old one answered: the new one is still pending, and a second press sends nothing. **On `5a155ff`'s console both failed:** the form was offered on the stale record, and the new sign-in's form started pending, carried over |
+| **K2-ADM03 (low):** the ledger query had a first day but no last, so a row dated later would be counted in "the last 14 days" and could push real rows past the limit; and `checkLedger()` accepted a repeated `(day, source, resource)` and days outside the window | **The function bounds both ends,** `since` to `until` (today), UTC days, both included, and sends `until`. **`checkLedger()` refuses** an answer whose `days` isn't 1 to 31, whose `since` and `until` aren't real dates exactly `days` apart, with a row whose day isn't a real date inside the window, or repeating a key. The page shows both days. The arithmetic is unchanged | **KE-27,** on the local stack: a row dated tomorrow is left out; `until` is today and `since` two days back, for 3 days. **`tests/admin-kingdom-economy.test.mjs`:** a later and an earlier day, a repeated key (and its controls: another resource, source or day), a missing or inconsistent window, 0 and 32 days, impossible dates. **K6-15:** a repeated row shows no totals; once read correctly, the window shows both its days. **On `5a155ff`:** KE-27 failed (no `until`; tomorrow's row included), as did the unit test and K6-15 (totals shown) |
+
+**Before, measured the same way:** each new test was run against `5a155ff`'s code: the browser tests with `UI_PUBLIC_DIR` pointing at an export of its `public/`, and KE-27 and KE-28 with its `admin/index.ts` served by the local stack (the edge runtime's container restarted after the swap, and again after the restore). All failed there, on their assertions, as described above.
+
+**Mutation checks for the corrections** (local; each change undone alone, the tests aimed at it run, then restored; the edge runtime restarted around each server one):
+
+| Undone | Caught by |
+|---|---|
+| A1 (`admin`, ADM01): the version not read again after the plot | KE-28 |
+| A2 (`admin`, ADM03): no last day in the ledger query | KE-27 |
+| A3 (console, ADM02): a failed re-read doesn't mark the record out of date | K6-13 |
+| A4 (console, ADM02): the correction's guard reads the shared `st.pendingForms` again | K6-14 |
+| A5 (console, ADM03): a repeated key accepted | the unit test; K6-15 |
+| A6 (console, ADM03): a day outside the window accepted | the unit test |
+| A7 (console, ADM03): a window not matching `days` accepted | the unit test |
+
+**Slips, found before any result was taken:**
+- **The first run of the new browser tests against the old code** crashed its test process: an assertion compared an element handle with `null`, and on the old code (where the element exists) Node tried to print the whole handle and ran out of memory, which also broke the next test. Those checks now compare a boolean (`has()`, as `admin-kingdoms.test.mjs` does). K6-14 also no longer settles the page before its first check, since a pending key carried over (the defect) never settles: the old code now fails on the assertion, not on a timeout.
+- **KE-28's first form** sent its transaction as several statements, which `supabase db query` refuses (it runs a file as one statement), and then held the table for 2 s, less than one check of the lock takes through the CLI (about 2.5 s). It is now one `do` block holding the table for 8 s.
+
+**Evidence for the corrections** (local, the owner's desktop, Node 22.23.5, 2026-12-01):
+- **The engine suite,** three times: **161 of 161** each time (160, plus the window's unit test).
+- **`npm run test:db`** with both switches open, three times, one run at a time: **pgTAP 360 of 360, and API tests 116 passed with 7 opt-in skipped,** each time (114, plus KE-27 and KE-28).
+- **The economy-closed check** (`KINGDOMS_TEST=1` only): **pgTAP 360 of 360, and API tests 90 passed with 33 skipped.** **The both-closed check** (no `.env`): **pgTAP 360 of 360, and API tests 72 passed with 51 skipped.** The two new tests skip with the economy's other open-state tests. `.env` was then put back to both lines, and the stack stopped.
+- **The browser suite,** one run at a time, with the stack stopped: **407 of 407** in three runs (404, plus K6-13, K6-14 and K6-15). **A fourth run was needed:** the first of the four had one failure, D-1 "width and type" (`desktop.test.mjs`), which timed out after 15 s waiting for the game screen to load, before any of its checks. That page uses nothing the corrections change. It started just after the local stack and Docker were stopped. `desktop.test.mjs` then passed 10 of 10 three times on its own, and the full suite passed in the next three runs. It is recorded here rather than left out.
+- **Not measured again:** the screens. The only new state drawn is the withheld form (K6-13 runs axe on it, 0 violations); the layout of the records and the Economy section is unchanged apart from the window's line, which K6-11 still checks at 320 and 1440 px.
