@@ -876,7 +876,7 @@ It **asked for three corrections. The owner authorized them** (2026-11-30). **It
 - **Postgres 17.11.** `resource_ledger_verify.sql` needs 17 or later (`MAINTAIN`).
 - **K-1's contract:** `kingdoms_state.sql` true, **0** plots, 7 functions, md5 `afac33eeb3fb45123b4d18eb5300673b`, `postgres`, recorded; `kingdoms_deploy_verify.sql` 17 of 17; `kingdom_verify.sql` no rows.
 - **R-1's contract:** `save_hero_with_rewards()` md5 `46cea39f9a83b467c847dc4916815ca2`, 1,329 characters, owner `postgres`; `pending_rewards_verify.sql` 10 of 10.
-- **The secrets' names:** the seven Supabase names K-1's Gate A recorded. No `KINGDOMS_TEST`, and no `KINGDOM_ECONOMY_TEST`.
+- **The secrets' names:** K-1's Gate A recorded seven, the platform's own (`SUPABASE_*`). No `KINGDOMS_TEST`, and no `KINGDOM_ECONOMY_TEST`: only those two names stop a gate (5.2).
 
 **The migration:** `supabase/migrations/20261128120000_resource_ledger.sql`, taken with `git show 1e16cdc:<path>`.
 - **Its LF bytes:** 5,675, with no carriage return. **SHA-256 `d9f7b359172a905decb90802fe960754c4175fea9b22ce83d7b8671ab80158c6`.**
@@ -909,7 +909,13 @@ It **asked for three corrections. The owner authorized them** (2026-11-30). **It
 **As in K1-5** (5.2 of the K-1 report), unchanged, with the owner's access token, which is never printed or recorded:
 - **`GET /v1/projects/janiqspmhkbsyemkknpv/functions`** for the functions;
 - **`POST /v1/projects/janiqspmhkbsyemkknpv/database/query`** for the database. **Every read is one request:** `set transaction read only;` then the exact check file from `main`;
-- **the secrets' names,** with K1-5's exact command, which prints each entry's `name` and nothing else, or only a stop line. It was rehearsed against a mock in K1-5 and ran in K-1's three gates.
+- **the secrets' names,** with K1-5's exact command (the token from the environment). It maps each entry to its `name` before anything is printed; any other shape or status prints only the stop line. It was rehearsed against a mock in K1-5 and ran in K-1's three gates:
+
+  ```
+  node --input-type=module -e "const r = await fetch('https://api.supabase.com/v1/projects/janiqspmhkbsyemkknpv/secrets', { headers: { Authorization: 'Bearer ' + process.env.SUPABASE_ACCESS_TOKEN } }); const b = await r.json().catch(() => null); if (!r.ok || !Array.isArray(b) || !b.every((e) => e && typeof e.name === 'string')) { console.log('STOP: HTTP ' + r.status + ', not a list of named secrets; nothing else printed'); process.exit(1); } console.log(b.map((e) => e.name).sort().join('\n'));"
+  ```
+
+  **Every name is recorded.** A different set of the platform's own names is recorded, not a stop. **Only `KINGDOMS_TEST` or `KINGDOM_ECONOMY_TEST` is a stop,** and so is the stop line.
 - **No CLI in Gate A.** The CLI is linked only in Gate B, for the history repair.
 
 **Two reads are written out here, not in a check file,** each a single read-only `SELECT` in the same form:
