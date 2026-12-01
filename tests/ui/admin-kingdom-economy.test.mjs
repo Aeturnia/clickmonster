@@ -55,6 +55,8 @@ const noAxe = async (page, label) => assert.deepEqual((await axe(page, { minImpa
 const adminCalls = (backend, action) => backend.calls.filter((c) => c.fn === 'admin' && c.action === action);
 const corrections = (backend) => backend.adminCorrections || [];
 const text = (page) => page.textContent('#admin');
+// Whether an element is there, as a boolean: an element handle in a failed assertion would be printed whole.
+const has = async (page, sel) => !!(await page.$(sel));
 // A table's body rows, as text, found by its caption (dataTable() labels each table with one).
 const tableRows = (page, caption) => page.$$eval('table', (ts, cap) => {
   const t = ts.find((x) => x.caption?.textContent === cap);
@@ -261,6 +263,89 @@ test('K6-12 values typed for one Kingdom are cleared when the hero is read again
   await done(ctx);
 });
 
+// K2-ADM02: after a correction, the record shown is replaced by a new read. If that read fails, the
+// record is known to be out of date: no correction is offered on it until the hero is read again.
+test('K6-13 a correction whose re-read fails: the form is withheld until the hero is read again', async () => {
+  const ctx = await console_();
+  const { page, backend } = ctx;
+  const withheld = async () => {
+    assert.equal(await has(page, '#kcorrect'), false, 'no form on the out-of-date record');
+    assert.match(await text(page), /couldn’t be read again after the last correction/);
+  };
+  const reload = async () => {
+    await page.click('[data-a="kpHeroReload"]');
+    await page.waitForFunction(() => !document.querySelector('[data-a="kpHeroReload"][aria-busy="true"]'));
+    await settle(page);
+  };
+  // Refused (the Kingdom changed since it was seen), and the read after it fails.
+  backend.heroes[ACCOUNTS.player.id].kingdom.rev = 5;
+  await page.fill('#kc-ore', '40');
+  backend.failNext('player', 500, 'Server error.');
+  await submitCorrection(page);
+  await withheld();
+  await noAxe(page, 'the withheld form, with Reload the hero');
+  // Reload fails too: still withheld.
+  backend.failNext('player', 500, 'Server error.');
+  await reload();
+  await withheld();
+  // Reload succeeds: the form is back, for the Kingdom as it now is, and empty.
+  await reload();
+  assert.equal(await page.getAttribute('#kcorrect', 'data-rev'), '5');
+  assert.equal(await page.inputValue('#kc-ore'), '');
+  // Applied this time, but the read after it fails: the record shown is out of date as well.
+  await page.fill('#kc-ore', '41');
+  backend.failNext('player', 500, 'Server error.');
+  await submitCorrection(page);
+  assert.equal(backend.heroes[ACCOUNTS.player.id].kingdom.stock.ore, 41);
+  await withheld();
+  assert.equal(corrections(backend).length, 2, 'one for each correction sent, none from the withheld form');
+  await done(ctx);
+});
+
+// K2-ADM02: the pending correction belongs to its sign-in. One answered after the next sign-in began
+// leaves that sign-in's own correction pending.
+test('K6-14 a correction answered after the next sign-in began leaves that sign-in\'s correction pending', async () => {
+  const ctx = await console_();
+  const { page, backend } = ctx;
+  const updates = () => adminCalls(backend, 'update').length;
+  const until = async (cond, what, ms = 8000) => {
+    const end = Date.now() + ms;
+    while (!cond()) {
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+  const releaseOld = backend.holdOnce('update');
+  await page.fill('#kc-ore', '40');
+  await page.click('#kcorrect button[type=submit]');
+  await until(() => updates() === 1, 'the first correction');
+  // Signed out and in again here; the address still opens the hero.
+  await page.click('[data-a="signout"]');
+  await page.waitForSelector('#login');
+  await page.fill('#email', ACCOUNTS.admin.email);
+  await page.fill('#password', ACCOUNTS.admin.password);
+  await page.click('#login button[type=submit]');
+  await page.waitForSelector('#kcorrect', { timeout: 15000 });
+  await page.waitForTimeout(300); // not settle(): a pending carried over would never settle
+  assert.equal(await has(page, '#kcorrect button[aria-busy="true"]'), false, 'the old correction isn\'t this sign-in\'s');
+  const releaseNew = backend.holdOnce('update');
+  await page.fill('#kc-food', '9');
+  await page.click('#kcorrect button[type=submit]');
+  await until(() => updates() === 2, 'the new sign-in\'s correction');
+  await page.waitForSelector('#kcorrect button[aria-busy="true"]');
+  releaseOld(); // the old sign-in's correction is answered now
+  await page.waitForTimeout(500);
+  assert.equal(await has(page, '#kcorrect button[aria-busy="true"]'), true, 'still pending');
+  await page.click('#kcorrect button[type=submit]');
+  await page.waitForTimeout(300);
+  assert.equal(updates(), 2, 'a second press sends nothing');
+  releaseNew();
+  await page.waitForFunction(() => !document.querySelector('#kcorrect [aria-busy="true"]'));
+  await settle(page);
+  assert.equal(updates(), 2);
+  await done(ctx);
+});
+
 // ------------------------------------------------------------ the resource ledger (K2-1-Q3, Q4)
 test('K6-9 the ledger\'s totals are exact past the safe range, by source and by day, with what a day means', async () => {
   const ledger = [
@@ -303,6 +388,25 @@ test('K6-10 a ledger answer in another form shows no totals; a failed read can b
   await page.waitForFunction(() => [...document.querySelectorAll('caption')].some((c) => c.textContent === 'Kingdom resources by source'));
   await settle(page);
   assert.equal(adminCalls(backend, 'resourceLedger').length, 3, 'each read asked for once');
+  await done(ctx);
+});
+
+// K2-ADM03: the same (day, source, resource) twice would be counted twice: the answer is refused whole.
+// (A row outside the window can't come through the fake, which bounds it as the function does; the
+// console's check of that is in tests/admin-kingdom-economy.test.mjs, and the function's in KE-26.)
+test('K6-15 a ledger answer repeating a row shows no totals; the window is shown with both its days', async () => {
+  const row = { day: day(0), source: 'production', resource: 'ore', amount: '7', count: 1 };
+  const ctx = await console_({ ledger: [row, { ...row, amount: '5' }] });
+  const { page, backend } = ctx;
+  await economyTab(page);
+  assert.match(await text(page), /couldn’t be read, so no totals are shown/);
+  assert.equal(await tableRows(page, 'Kingdom resources by source'), null);
+  backend.resourceLedger = [row];
+  await page.click('[data-a="kpLedger"]');
+  await page.waitForFunction(() => [...document.querySelectorAll('caption')].some((c) => c.textContent === 'Kingdom resources by source'));
+  await settle(page);
+  assert.match(await text(page), new RegExp(`The last 14 days, ${day(13)} to ${day(0)} \\(UTC days\\)`));
+  assert.deepEqual(await tableRows(page, 'Kingdom resources by source'), [['Production', '7', '0', '0', '0']]);
   await done(ctx);
 });
 

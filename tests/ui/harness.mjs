@@ -607,8 +607,12 @@ export class FakeBackend {
         if (!this.adminEconomy) throw err('Unknown action.');
         const n = Number(a.days);
         const days = Number.isInteger(n) && n >= 1 && n <= 31 ? n : 14;
-        const since = new Date(Date.now() - (days - 1) * 86400000).toISOString().slice(0, 10);
-        return { days, since, rows: this.resourceLedger.filter((r) => r.day >= since) };
+        // Both days included, in UTC, as the function bounds it (K2-ADM03). Rows are passed as they
+        // are otherwise, so a test can send one the console must refuse.
+        const now = Date.now();
+        const until = new Date(now).toISOString().slice(0, 10);
+        const since = new Date(now - (days - 1) * 86400000).toISOString().slice(0, 10);
+        return { days, since, until, rows: this.resourceLedger.filter((r) => r.day >= since && r.day <= until) };
       }
       case 'sanction': {
         const kind = String(a.kind);

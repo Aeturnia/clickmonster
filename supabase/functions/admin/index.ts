@@ -152,8 +152,29 @@ async function search(q: string) {
   return data;
 }
 
+// K2-4 (plan 2.8): the hero and the ownership instance they hold now, which a correction names, as
+// one snapshot (the review's K2-ADM01). They are two reads, so a release and a claim between them
+// (even of the same plot, under a new instance) could pair one Kingdom's economy with another's
+// instance. Every change of ownership saves the hero with a new version in the same transaction
+// (claim, release and revoke), so the version read again after the plot proves nothing changed in
+// between. Read again a few times; then refused, as an edit is.
+const SNAPSHOT_TRIES = 3;
+async function heroWithPlot(id: string) {
+  for (let i = 0; i < SNAPSHOT_TRIES; i++) {
+    const row = await loadCharacter(id);
+    if (!hasKingdom(row.data)) return { row, kingdomPlot: null };
+    const { data: plot, error } = await db.from('kingdom_plots').select('id, x, y')
+      .eq('character_id', row.id).eq('status', 'claimed').maybeSingle();
+    if (error) throw error;
+    const { data: now, error: e2 } = await db.from('characters').select('version').eq('id', id).maybeSingle();
+    if (e2) throw e2;
+    if (now?.version === row.version) return { row, kingdomPlot: plot || null };
+  }
+  throw new AdminError('The player just acted. Reload and try again.', 409);
+}
+
 async function getPlayer(staff: Staff, id: string) {
-  const row = await loadCharacter(id);
+  const { row, kingdomPlot } = await heroWithPlot(id);
   const { data: history } = await db.from('sanctions').select('*').eq('character_id', id).order('created_at', { ascending: false }).limit(50);
   const { data: actions } = await db.from('admin_log').select('*').eq('target_id', id).order('created_at', { ascending: false }).limit(30);
   let email = null;
@@ -162,14 +183,6 @@ async function getPlayer(staff: Staff, id: string) {
     email = data?.user?.email || null;
   }
   delete row.user_id;
-  // K2-4 (plan 2.8): the ownership instance the hero holds now, which a correction names.
-  let kingdomPlot = null;
-  if (hasKingdom(row.data)) {
-    const { data: plot, error } = await db.from('kingdom_plots').select('id, x, y')
-      .eq('character_id', row.id).eq('status', 'claimed').maybeSingle();
-    if (error) throw error;
-    kingdomPlot = plot || null;
-  }
   return { player: row, history, actions, email, economy: economyView(row.data?.kingdom), kingdomPlot };
 }
 
@@ -457,15 +470,21 @@ async function economy(days = 14) {
 // can pass JavaScript's safe range (K2-1-Q3), so it's read as decimal text and never parsed here:
 // the console sums it exactly. Each day has at most 24 rows (6 sources by 4 resources, the primary
 // key), so 31 days fit well inside PostgREST's row limit.
+//
+// The window is bounded at both ends, both days included, in UTC (the review's K2-ADM03): today and
+// the days before it, so a row dated later can't be counted in "the last 14 days", or push one of
+// them past the limit.
 const LEDGER_DAYS_MAX = 31;
 async function resourceLedgerRows(days: unknown) {
   const n = Number(days);
   const d = Number.isInteger(n) && n >= 1 && n <= LEDGER_DAYS_MAX ? n : 14;
-  const since = new Date(Date.now() - (d - 1) * DAY).toISOString().slice(0, 10);
+  const now = Date.now();
+  const until = new Date(now).toISOString().slice(0, 10);
+  const since = new Date(now - (d - 1) * DAY).toISOString().slice(0, 10);
   const { data, error } = await db.from('resource_ledger').select('day, source, resource, amount::text, count')
-    .gte('day', since).order('day', { ascending: false }).limit(LEDGER_DAYS_MAX * 24);
+    .gte('day', since).lte('day', until).order('day', { ascending: false }).limit(LEDGER_DAYS_MAX * 24);
   if (error) throw error;
-  return { days: d, since, rows: data };
+  return { days: d, since, until, rows: data };
 }
 
 // ---------------------------------------------------------------- zones

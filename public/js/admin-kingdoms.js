@@ -29,6 +29,10 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
     cap: null, q: '', list: null, listError: null, rec: null, recError: null, recLoading: null, plotSeq: 0, listSeq: 0, capSeq: 0, pending: new Set(),
     // K2-4: the resource ledger's read, numbered like the others.
     ledger: null, ledgerError: null, ledgerUnsupported: false, ledgerSeq: 0,
+    // K2-ADM02: the hero record a correction's re-read couldn't replace. It is known to be out of
+    // date, so no correction is offered on it until the hero is read again (any newer record is
+    // another object).
+    staleRecord: null,
   });
   st.kingdoms = fresh();
   const K = () => st.kingdoms;
@@ -258,7 +262,14 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
     if (!e?.state) return ''; // malformed: the block says so, and nothing is offered
     const plot = rec.kingdomPlot;
     if (!plot) return '<p class="field-msg bad" role="alert">No claimed plot is recorded for this hero, so their Kingdom can’t be corrected. The I-1 check (supabase/checks/kingdom_verify.sql) reports this.</p>';
-    const pending = st.pendingForms.has('kcorrect');
+    if (K().staleRecord === rec) {
+      const busy = K().pending.has('kcorrect');
+      return `<h3 id="kc-title">Correct the Kingdom</h3>
+        <p class="field-msg bad" role="alert">This hero couldn’t be read again after the last correction, so what is shown may be out of date. Reload the hero before correcting the Kingdom.</p>
+        <button type="button" class="btn sm${busy ? ' pending' : ''}" data-a="kpHeroReload" data-v="${esc(rec.player.id)}"${busy ? ' aria-busy="true"' : ''}>Reload the hero</button>`;
+    }
+    // Per sign-in (K2-ADM02): a correction still on its way for an ended sign-in isn't this one's.
+    const pending = K().pending.has('kcorrect');
     const err = st.formErrors.kcorrect;
     // The Kingdom as shown: the correction names exactly this (its ownership instance and revision).
     return `<h3 id="kc-title">Correct the Kingdom</h3>
@@ -273,10 +284,14 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
   // A correction: sent once, never retried. A refusal because the Kingdom changed (plot_changed,
   // kingdom_changed) reads the hero again, so the record shows the Kingdom as it now is, and sends
   // nothing more: the admin looks, and corrects again if they still mean it.
+  //
+  // The record read after it replaces the one shown. If that read fails, the record shown is out of
+  // date, and the form is withheld until the hero is read again (K2-ADM02). The pending key is this
+  // sign-in's own, so an answer arriving after the sign-in ended can't release the next one's.
   async function correct(form) {
     const s = K();
     const id = 'kcorrect';
-    if (st.pendingForms.has(id)) { toast('Still working on the last request.'); return; }
+    if (s.pending.has(id)) { toast('Still working on the last request.'); return; }
     const rec = st.player;
     const heroId = form.dataset.hero;
     if (!rec || rec.player.id !== heroId) return;
@@ -290,7 +305,7 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
     const rev = Number(form.dataset.rev);
     const mine = () => K() === s;
     const stillHere = () => mine() && st.player?.player.id === heroId;
-    st.pendingForms.add(id);
+    s.pending.add(id);
     delete st.formErrors[id];
     render();
     let failed = null;
@@ -306,16 +321,41 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
       const changed = failed && (failed.reason === 'plot_changed' || failed.reason === 'kingdom_changed');
       if ((!failed || changed) && stillHere()) {
         st.clearForms.add(id);
+        const shown = st.player;
         try {
           const fresh = await call('player', { id: heroId });
           if (stillHere()) st.player = fresh;
         } catch (e) {
-          if (stillHere()) toast(e.message, true);
+          if (stillHere()) {
+            toast(e.message, true);
+            if (st.player === shown) s.staleRecord = shown;
+          }
         }
       }
       if (failed?.status === 409 && /economy isn’t open/.test(failed.message)) await loadCap();
     } finally {
-      st.pendingForms.delete(id);
+      s.pending.delete(id);
+      if (mine()) render();
+    }
+  }
+
+  // "Reload the hero", after a correction's re-read failed: read again, and on success the new record
+  // (another object) brings the form back. A failure keeps it withheld.
+  async function reloadHero(heroId) {
+    const s = K();
+    const id = 'kcorrect';
+    if (s.pending.has(id)) return;
+    const mine = () => K() === s;
+    const stillHere = () => mine() && st.player?.player.id === heroId;
+    s.pending.add(id);
+    render();
+    try {
+      const fresh = await call('player', { id: heroId });
+      if (stillHere()) { forgetCorrection(); st.player = fresh; s.staleRecord = null; }
+    } catch (e) {
+      if (stillHere()) toast(e.message, true);
+    } finally {
+      s.pending.delete(id);
       if (mine()) render();
     }
   }
@@ -482,6 +522,7 @@ export function setupKingdoms({ st, call, toast, render, esc, field, input, data
     }
     if (a === 'kpList') { await loadList(); return true; }
     if (a === 'kpLedger') { await loadLedger(); return true; }
+    if (a === 'kpHeroReload') { await reloadHero(String(v)); return true; }
     return false;
   }
 

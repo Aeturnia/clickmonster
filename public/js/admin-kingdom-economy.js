@@ -37,13 +37,32 @@ export function bigText(n) {
 
 // The ledger's rows, checked: anything not in the shape the function promises is refused whole, so
 // a wrong total is never shown.
+// The window too (the review's K2-ADM03): its first and last days, both included, as real UTC dates,
+// exactly `days` apart (1 to 31); every row's day inside it; and each (day, source, resource), the
+// table's primary key, at most once.
+const DAY_MS = 86400000;
+const LEDGER_DAYS_MAX = 31;
+const dayOf = (v) => {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const t = Date.parse(`${v}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v ? t : null;
+};
 export function checkLedger(r) {
-  if (!r || !Array.isArray(r.rows) || !Number.isInteger(r.days)) return null;
+  if (!r || !Array.isArray(r.rows) || !Number.isInteger(r.days) || r.days < 1 || r.days > LEDGER_DAYS_MAX) return null;
+  const since = dayOf(r.since);
+  const until = dayOf(r.until);
+  if (since == null || until == null || (until - since) / DAY_MS !== r.days - 1) return null;
+  const seen = new Set();
   for (const x of r.rows) {
-    if (!x || typeof x.day !== 'string' || !LEDGER_SOURCES.includes(x.source) || !RESOURCES.includes(x.resource)
+    if (!x || !LEDGER_SOURCES.includes(x.source) || !RESOURCES.includes(x.resource)
       || !isAmount(x.amount) || !Number.isInteger(x.count) || x.count < 0) return null;
+    const t = dayOf(x.day);
+    if (t == null || t < since || t > until) return null;
+    const key = `${x.day}|${x.source}|${x.resource}`;
+    if (seen.has(key)) return null;
+    seen.add(key);
   }
-  return { days: r.days, since: typeof r.since === 'string' ? r.since : null, rows: r.rows };
+  return { days: r.days, since: r.since, until: r.until, rows: r.rows };
 }
 
 // Totals by source and resource, and the net change by day and resource.
@@ -72,7 +91,7 @@ export function ledgerSection({ ledger, error, unsupported, open, esc, dataTable
   const t = ledgerTotals(ledger.rows);
   const cols = (lead) => [{ label: lead, lead: true }, ...RESOURCES.map((res) => ({ label: RESOURCE_NAME[res], num: true }))];
   return wrap(`${open ? '' : '<p class="note">The Kingdom economy is closed, so nothing is recorded while it stays closed.</p>'}
-    <p class="small">The last ${ledger.days} days${ledger.since ? `, from ${esc(ledger.since)}` : ''} (UTC days).</p>
+    <p class="small">The last ${ledger.days} days, ${esc(ledger.since)} to ${esc(ledger.until)} (UTC days).</p>
     ${notes}
     <h3>By source</h3>${dataTable({
       label: 'Kingdom resources by source', empty: 'Nothing recorded.',

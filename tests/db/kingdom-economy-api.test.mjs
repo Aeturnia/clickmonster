@@ -11,7 +11,7 @@
 // made deterministic with a test-only trigger, installed and dropped by the tests (never a migration).
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -741,5 +741,81 @@ test('KE-26 K2-1-Q3: the ledger read gives exact daily totals past the safe rang
     sql(old
       ? `update public.resource_ledger set amount = ${old.amount}, count = ${old.count} where day = '${day}' and source = 'refund' and resource = 'wood'`
       : `delete from public.resource_ledger where day = '${day}' and source = 'refund' and resource = 'wood'`);
+  }
+});
+
+// K2-ADM03: the window ends today (UTC): a row dated later isn't in "the last N days".
+test('KE-27 K2-ADM03: the ledger read is bounded at both ends, today included, a later day not', { skip: SKIP }, async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const later = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const key = (d) => `day = '${d}' and source = 'refund' and resource = 'food'`;
+  const had = (await (await service(`/rest/v1/resource_ledger?day=eq.${later}&source=eq.refund&resource=eq.food&select=day`)).json()).length;
+  assert.equal(had, 0, 'no row dated tomorrow before the test');
+  sql(`insert into public.resource_ledger (day, source, resource, amount, count) values ('${later}', 'refund', 'food', 13, 1)`);
+  try {
+    const read = await staffCall('resourceLedger', { days: 3 });
+    assert.equal(read.status, 200, JSON.stringify(read.body));
+    assert.equal(read.body.until, today, 'the last day is today');
+    assert.equal(read.body.since, new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10), 'three days, both ends included');
+    assert.equal(read.body.rows.some((r) => r.day === later), false, 'a later day is left out');
+    assert.ok(read.body.rows.every((r) => r.day >= read.body.since && r.day <= read.body.until), 'every row inside the window');
+  } finally {
+    sql(`delete from public.resource_ledger where ${key(later)}`);
+  }
+});
+
+// K2-ADM01: the player record's hero and plot are one snapshot. A transaction holds the plot table
+// while the record is read, then commits a release and a claim of the same plot under a new
+// instance, with the Kingdom emptied and its revision the same (0). The record's hero is read
+// before that commit and its plot after it, so without the version read again, the record paired
+// the old Kingdom's 100 Ore with the new instance, and a correction naming both would pass.
+test('KE-28 K2-ADM01: a release and claim between the record\'s reads gives one Kingdom, never one\'s economy with another\'s instance', { skip: SKIP }, async () => {
+  const first = await owner('e6', 44, econ({ stock: { ore: 100 } }));
+  const [x, y] = P(44);
+  const charId = users.e6.charId;
+  const file = path.join(os.tmpdir(), `${RUN}-economy-race.sql`);
+  // One command (the CLI runs a file as one statement), so one transaction: the lock is held to its end.
+  fs.writeFileSync(file, `do $do$ begin
+    lock table public.kingdom_plots in access exclusive mode;
+    perform pg_sleep(8); -- long enough for the CLI's check (about 2.5 s each) to see it held
+    delete from public.kingdom_plots where character_id = ${q(charId)};
+    insert into public.kingdom_plots (x, y, status, character_id) values (${x}, ${y}, 'claimed', ${q(charId)});
+    update public.characters set data = jsonb_set(data, '{kingdom,stock,ore}', '0'), version = version + 1 where id = ${q(charId)};
+  end $do$`);
+  // Settles with its error (or null), so a failure is reported where it's awaited.
+  const swap = new Promise((resolve) => execFile(npx, ['--no-install', 'supabase', 'db', 'query', '--db-url', DB_URL, '--file', file],
+    { encoding: 'utf8', shell: process.platform === 'win32' }, (e, out, err) => resolve(e ? `${e.message}\n${out}\n${err}` : null)));
+  try {
+    // Only once the table is held: the record's plot read then waits for the commit.
+    const held = () => sql(`select 'HE' || 'LD' as s from pg_locks l join pg_class c on c.oid = l.relation
+      where c.relname = 'kingdom_plots' and l.mode = 'AccessExclusiveLock' and l.granted`).includes('HELD');
+    let ended = false;
+    swap.then(() => { ended = true; });
+    const end = Date.now() + 10000;
+    while (!held()) {
+      if (ended) assert.fail(`the transaction ended before the plot table was seen held: ${await swap}`);
+      assert.ok(Date.now() < end, 'the plot table was held');
+      await pause(50);
+    }
+    const t0 = Date.now();
+    const rec = await staffCall('player', { id: charId });
+    const waited = Date.now() - t0;
+    assert.equal(await swap, null, 'the release and claim committed');
+    assert.equal(rec.status, 200, JSON.stringify(rec.body));
+    const now = await plotOf('e6');
+    assert.notEqual(now.id, first, 'a new instance, at the same plot');
+    assert.deepEqual([now.x, now.y], [x, y]);
+    assert.ok(waited > 500, `the record's plot read waited for the commit (${waited} ms)`);
+    // One Kingdom: the new instance with the new Kingdom's economy.
+    assert.equal(rec.body.kingdomPlot.id, now.id);
+    assert.equal(rec.body.player.data.kingdom.stock.ore, 0, 'the hero as of the same moment as the plot');
+    assert.equal(rec.body.economy.state.stock.ore, 0);
+    // A correction naming the record shown applies to the Kingdom shown.
+    const fixed = await correct('e6', { stock: { ore: 5 } }, rec.body);
+    assert.equal(fixed.status, 200, JSON.stringify(fixed.body));
+    assert.equal((await heroRow('e6')).data.kingdom.stock.ore, 5);
+  } finally {
+    await swap;
+    fs.rmSync(file, { force: true });
   }
 });
