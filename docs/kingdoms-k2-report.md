@@ -719,7 +719,7 @@ It corroborated Dot's finding (K2-UI01), and **asked for three corrections. The 
 - **A failed read** shows its message, with Try again. **An answer not in the promised form** (an amount that isn't decimal text, an unknown source or resource) is refused whole: no totals are shown. **"Unknown action."** says the server doesn't offer the ledger, and isn't retried.
 
 **The `admin` function** (`supabase/functions/admin/index.ts`):
-- **`resourceLedger`** (all staff): the resource ledger's rows for the last `days` (1 to 31; otherwise 14), as `{ days, since, rows }`. **`amount` is selected as `amount::text`,** so it leaves the database as decimal text and is never parsed by the function. A day has at most 24 rows (the primary key: 6 sources by 4 resources), so 31 days stay well inside PostgREST's row limit.
+- **`resourceLedger`** (all staff): the resource ledger's rows for the last `days` (1 to 31; otherwise 14), as `{ days, since, rows }` (and `until`, with the window bounded at both ends, since 4.6). **`amount` is selected as `amount::text`,** so it leaves the database as decimal text and is never parsed by the function. A day has at most 24 rows (the primary key: 6 sources by 4 resources), so 31 days stay well inside PostgREST's row limit.
 - **`player`** also returns `kingdomPlot`: the claimed plot the hero holds now (`id`, `x`, `y`), or `null`.
 - **A correction names its Kingdom:** `patch.kingdom` must carry `plot` (the ownership instance) and `rev` (the settled revision). The function checks the plot the hero holds now, as `kingdomStart` does (`plot_changed`), settles, then compares the revision (`kingdom_changed`). Either is a 409 with its `reason`, and nothing is applied. Without both, the correction is refused (400).
 - **Refund headroom (K2-2-Q1):** while a construction is under way, no stock correction may leave `stock + paid` past `Number.MAX_SAFE_INTEGER` for a resource, and no gold edit may leave `gold + paid.gold` past it. Only a changed value is checked: the hero editor sends the gold whether or not it changed, so an unchanged gold never blocks another edit. Otherwise the cancel's full refund would be refused (`sumSafe()`), so the construction couldn't be cancelled. Refused with "That leaves no room to refund the construction under way if it's cancelled…"; exactly the room is allowed.
@@ -813,12 +813,14 @@ It corroborated Dot's finding (K2-UI01), and **asked for three corrections. The 
 - **The ledger shows 14 days;** the function allows up to 31. A longer history, or exports for #86, would be a later change.
 - **The ledger's days are the database's dates** (`current_date`, as the gold ledger's), UTC under Supabase's default time zone, and the function's window is counted in UTC days. The page says "UTC days"; production's time zone setting wasn't inspected, and should be at K2-5.
 - **Real devices and screen readers** aren't verified, as for every stage: owed before activation.
+- **The console's refund-headroom checks bound only staff corrections** (the review of `5a155ff`): production and play can still raise a stock or the gold after a correction, so K-3's refund-headroom qualification on balancing values stays binding.
+- **The ledger's days are settlement days, not production days** (K2-1-Q4): #86 must not read them as a history of production by day.
 
 ### 4.6 Review corrections (the review of `5a155ff`, 2026-11-30)
 
 The review accepted the architecture and every decision in 4.2: the staff-only `resourceLedger` read, the ownership instance on the player record, the correction naming its instance and revision, the capability staying at version 1, blank fields, absolute values, the separate form, no confirmation, the refund headroom, and exact decimal text with `BigInt`. It found K2-1-Q3, K2-1-Q4 and the K2-4 part of K2-2-Q1 satisfied, and the `admin` function's changes in scope, deployable only with K2-5.
 
-It **asked for three corrections. The owner authorized them** (2026-11-30).
+It **asked for three corrections. The owner authorized them** (2026-11-30). **Its carry-forwards are recorded, not done:** production's time zone, checked at K2-5; K-3's refund-headroom qualification, still binding; and #86 telling settlement days from production days (all three in 4.5). The earlier qualifications (operations, real devices, activation) stand.
 
 | Finding | What changed | Its evidence |
 |---|---|---|
