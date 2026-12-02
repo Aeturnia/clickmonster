@@ -955,7 +955,7 @@ The SQL written out in this procedure (5.2) is pinned by being here: the time zo
 
   **Expected:** `UTC`, `UTC`, any source (recorded), `none`, true.
 - **the corrections audited** (Gate B's rollback): `select count(*) from public.admin_log where action = 'edit' and details::text like '%"kingdom.%';`. A Kingdom correction is audited as an `edit` whose changes name `kingdom.stock.*` or `kingdom.levels.*`; none is possible while the economy is closed.
-- **the `authenticated` role probes** (Gate B, step 7; K2-OPS02): three requests, each in the same read-only form, each switching to the role for its transaction only:
+- **the `authenticated` role probes** (the control alone at Gate A, step 8; all three at Gate B, step 7, and after Gate C's deploys; K2-OPS02): three requests, each in the same read-only form, each switching to the role for its transaction only:
   - **the control:** `set local role authenticated; select current_user as probe_role, session_user as login_role`. **It must return `authenticated`** (and the login role, recorded). This proves the switch happened, so the two refusals below are the role's own;
   - **the table:** `set local role authenticated; select day from public.resource_ledger limit 1`. **It must fail with `42501` "permission denied for table resource_ledger";**
   - **the function:** `set local role authenticated; select public.resource_ledger_add('"probe"'::jsonb)`. **It must fail with `42501` "permission denied for function resource_ledger_add".** The argument isn't an array, so even with execute wrongly granted the function refuses (`bad_arguments`) before writing, and the read-only transaction couldn't write anyway.
@@ -992,6 +992,7 @@ The SQL written out in this procedure (5.2) is pinned by being here: the time zo
 5. **R-1's contract:** `pending_rewards_verify.sql`, 10 of 10; `pending_rewards_state.sql`, md5 `46cea39f…`, 1,329 characters, `postgres`.
 6. **The time zone** (5.2): `UTC`, `UTC`, its source recorded, `none`, true.
 7. **The secrets' names:** neither `KINGDOMS_TEST` nor `KINGDOM_ECONOMY_TEST`.
+8. **The role switch's control** (5.2; K2-OPS02): `set local role authenticated; select current_user as probe_role, session_user as login_role`, in the read-only form. **It must return `authenticated`.** Nothing about the ledger is needed for it, so it shows **before anything is applied** whether the endpoint can run Gate B's role probes. A failed switch, or the login role coming back (as it would if the request weren't one transaction, so `set local` did nothing), is a stop.
 
 **Stop conditions:** anything other than every expected value above. That includes:
 - another function version or `ezbr_sha256`;
@@ -999,7 +1000,8 @@ The SQL written out in this procedure (5.2) is pinned by being here: the time zo
 - any ledger object already present, or a constraint on the gold ledger's `source`;
 - any K-1 or R-1 difference, a plot, or an I-1 row;
 - **a time zone other than UTC, anywhere it applies, or `current_date` not the UTC date.** The ledger's days and the console's "UTC days" would then disagree. **What to do about it is the owner's decision,** separately: this procedure changes no setting;
-- either test name among the secrets.
+- either test name among the secrets;
+- the role switch's control not returning `authenticated`.
 
 **The response is the same in every case:** stop, record, and return the evidence for review. **There is no alternative route:** no `db push`, no `--include-all`, and no reconciling of the earlier history entries.
 
@@ -1008,7 +1010,7 @@ The SQL written out in this procedure (5.2) is pinned by being here: the time zo
 ### 5.4 Gate B: the migration (the owner's authorization, after Gate A's review)
 
 **Applying and verifying:**
-1. **Re-read Gate A's steps 1 to 7.** They must be unchanged. **Check each file this gate uses against 5.1's table** (size and SHA-256).
+1. **Re-read Gate A's steps 1 to 8.** They must be unchanged. **Check each file this gate uses against 5.1's table** (size and SHA-256).
 2. **Take the file:** `git show 1e16cdc:supabase/migrations/20261128120000_resource_ledger.sql`. Check it has 5,675 bytes, no carriage return, and SHA-256 `d9f7b359…58c6`.
 3. **Apply it** through the query endpoint as one request: `begin;`, the file's exact bytes, then `commit;`. Record the answer. Nothing else is applied.
 4. **Verify what was installed, before the history is touched** (K2-OPS01), each read-only, **even if the apply answered success:**
@@ -1032,7 +1034,7 @@ The SQL written out in this procedure (5.2) is pinned by being here: the time zo
      - **`POST /rest/v1/rpc/resource_ledger_add`** with `{"p_entries":"probe"}`. **It must answer HTTP 401 with SQLSTATE `42501`.** The argument isn't an array, so even with execute wrongly granted, the function refuses with `MRARG` (400) before writing anything. The rehearsal showed exactly that. **A 400 is itself a stop;**
      - **`GET /rest/v1/resource_ledger?select=day&limit=1`.** **It must answer HTTP 401 with SQLSTATE `42501`.** With select wrongly granted, it answers 200 with no rows (rehearsed). **A 200, even empty, is a stop;**
    - **the functions:** `game` v16 and `admin` v9, unchanged.
-7. **The `authenticated` role probes** (5.2; K2-OPS02): the control returns `authenticated`, and the table and the function each fail with `42501` and their own message. **A failed switch, another role, a row, or `bad_arguments` is a stop.**
+7. **The `authenticated` role probes** (5.2; K2-OPS02): the control returns `authenticated`, and the table and the function each fail with `42501` and their own message. **A stop:** a failed switch; the control returning another role; **either probe answering instead of being refused** (a result, even with no rows); or `bad_arguments`.
 
 **What covers each role:** `anon` by the REST probes and the verify rows; `authenticated` by the role probes and the verify rows (8 and 22, which count a role's memberships, so they cover any grant reaching it); PUBLIC and `service_role` by the verify rows. **No real player's session is used** (5.8).
 
@@ -1253,7 +1255,7 @@ It asked for **four operational amendments. The owner authorized them** (2026-12
 | Finding | The amendment |
 |---|---|
 | **K2-OPS01 (medium):** the history was recorded straight after the apply, before the installation was verified | **Gate B's new step 4:** after the apply, and before the history, the state must be true, 0, true, `6613f79f…`, `postgres`, false, the three versions, **and verify rows 1 to 25 `ok`, with row 26 not `ok`** (it is the history entry, expected false at this point only, and `ok` after step 5). Anything else stops, and the history isn't recorded. **The stop table describes the migration's state only:** its "go on" row lets steps 6 and 7 run, and never outweighs a failed check or probe there |
-| **K2-OPS02 (low):** `authenticated` was probed only through the catalog | **Three database-role probes** (5.2, Gate B's step 7, and again after Gate C's deploys): `set local role authenticated` in the read-only form; a control that must return `authenticated`; then the table and the function, each refused with `42501` and its own message. **A failed switch** also gives `42501`, but "permission denied to set role", so it is told apart and is a stop. If the endpoint can't switch roles, the gate stops and returns for review. Documented as a database-role probe, not an end-to-end signed-in request. **No real account's token** (5.8, the owner's decision) |
+| **K2-OPS02 (low):** `authenticated` was probed only through the catalog | **Three database-role probes** (5.2, Gate B's step 7, and again after Gate C's deploys): `set local role authenticated` in the read-only form; a control that must return `authenticated`; then the table and the function, each refused with `42501` and its own message. **A failed switch** also gives `42501`, but "permission denied to set role", so it is told apart and is a stop. **The control runs first at Gate A** (its step 8), so an endpoint that can't switch roles stops the rollout before anything is applied, and returns it for review. Documented as a database-role probe, not an end-to-end signed-in request. **No real account's token** (5.8, the owner's decision) |
 | **K2-OPS03 (medium):** the rollback read the ledger's emptiness in one request and dropped in another, and took the down file from `main` | **The guard, in the drop's own transaction:** an exclusive lock on the ledger, then a check that it has no row, then the down file, so a row written in between aborts everything. **The down file is pinned:** `1e16cdc`, 1,024 bytes, SHA-256 `f67286ca…`. **Rehearsed both ways on a clean stack** (5.7): an eligible rollback with every prerequisite truly met (0 corrections audited this time), and one refused with a row present, the row and the objects left intact |
 | **K2-OPS04 (low):** nothing was re-read between the two deploys, and the checks and tools were read from `main` | **Gate C's new step 6:** after `game`'s deploy and boot check, before `admin`'s: `admin` still v9; the ledger still 0 rows with its md5 and the four versions; 0 plots, K-1's md5 and history; R-1's md5; neither test name. Anything else stops before `admin`. The full checks after both stay. **Every executable input is pinned to `1e16cdc`** (5.1's second table: the nine check files, the down file and the two tools, each with its size and SHA-256), and checked against it before each gate |
 
