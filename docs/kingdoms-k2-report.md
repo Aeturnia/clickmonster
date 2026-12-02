@@ -857,7 +857,7 @@ It **asked for three corrections. The owner authorized them** (2026-11-30). **It
 
 ## 5. K2-5: the dormant production rollout procedure (proposed, for review; nothing in it has been done)
 
-**Status: written for review** (2026-12-01), after K2-4 merged as PR #129 (`1e16cdc`) and `main`'s CI passed (run 46667227849).
+**Status: written for review** (2026-12-01), after K2-4 merged as PR #129 (`1e16cdc`) and `main`'s CI passed (run 46667227849). **Amended** (2026-12-02) for the review of `22721c0`, which accepted the architecture and asked for four operational amendments, K2-OPS01 to K2-OPS04; the owner authorized them. They are in 5.10.
 - **The plan:** section 3, stage 5, and 2.9 (the publish order). **The precedent:** K1-5's procedure, accepted and run (`docs/kingdoms-k1-report.md`, sections 5 and 6), reused step by step, with K2-1-Q5's safeguards (1.7) and the K2-4 re-review's carry-forwards.
 - **Authorization:** the owner authorized **preparing** this procedure (2026-12-01, "K2-5 prep authorized"). **That covers this document only.** Gate A's production reads, the migration, the deploys, any production setting and every rollback each need their own authorization, after the previous gate's evidence is independently reviewed.
 - **Not done:** no production read, apply, history change, deploy or rollback. Everything below was rehearsed on the local stack only (5.7).
@@ -904,11 +904,30 @@ It **asked for three corrections. The owner authorized them** (2026-11-30). **It
 - **The pinned code is closed:** at `1e16cdc`, `KINGDOMS_OPEN = false`, `CLAIM_MIN_LEVEL` and `CLAIM_COST` `null`, `KINGDOM_ECONOMY = false`, and every economy parameter `null`. The only environment names it reads are `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `KINGDOMS_TEST` and `KINGDOM_ECONOMY_TEST`; the last two apply only with the local gateway (`testConfigFrom()`), and their names in production are still a stop.
 - **A later `main`** may be used instead of `1e16cdc` only if the tool shows the same payload hash for both functions, and that is reviewed.
 
+**Every executable input is pinned to `1e16cdc` too** (K2-OPS04). Each check file and the down file is taken with `git show 1e16cdc:<path>`, never from whatever `main` is at the time, and each tool runs from the pinned checkout. Documentation can move `main` on; nothing it changes reaches a gate. **Before each gate, each file used is checked against this table: a different size or SHA-256 is a stop.** All are LF, with no carriage return.
+
+| File (at `1e16cdc`) | Bytes | SHA-256 | Last changed |
+|---|---|---|---|
+| `supabase/checks/resource_ledger_precheck.sql` | 2,225 | `69c89434b116df9e9116a325cbf4fb63534597fd80b9d2283d7863bdb211bff3` | `3dbf730` |
+| `supabase/checks/resource_ledger_state.sql` | 2,018 | `788593a0aeb01b014e6a5dd55c69292f39e6813d0107b5ce7fa39bc989c90a06` | `3dbf730` |
+| `supabase/checks/resource_ledger_verify.sql` | 10,908 | `fca1a0a9f724f5a4e4c1834b228f41e9f6b0d8f1a2e5a19d3b5214d9928b4f8b` | `e911f0a` |
+| `supabase/checks/kingdoms_precheck.sql` | 4,915 | `811dca209cdbe0421240effb59251a3159499a38ea691b1f5f0cd5c49762efc2` | `bf0b504` |
+| `supabase/checks/kingdoms_state.sql` | 2,703 | `795e9674fd053357519158f54a57f709b145dd4fe4886c0b51a9aeabef45e94e` | `bf0b504` |
+| `supabase/checks/kingdoms_deploy_verify.sql` | 8,060 | `0114ecaaef8e7aca15bb9d91a4e18ab0f9c7f09bb20f72634531d2b7c8095b79` | `bf0b504` |
+| `supabase/checks/kingdom_verify.sql` | 2,088 | `e9bdda9d9a7773a0dd0188f8c2e4a617e4ea4b4e038502c62c2560864499641f` | `4a9a56b` |
+| `supabase/checks/pending_rewards_verify.sql` | 2,730 | `859ba226a9b16b6b26173df4119ef45ddf88bfe0d42380dc6965da76d3f0db4f` | `96f435e` |
+| `supabase/checks/pending_rewards_state.sql` | 1,875 | `fb3d098d638f331518615a0f57b2977c9c29749b63ff7ecf3a04a9fd664dcc2b` | `31c1c10` |
+| `supabase/rollback/20261128120000_resource_ledger_down.sql` | 1,024 | `f67286ca38b3621cf0ee8f47c991cd0805c61963b28f4a65b298a5e1ad4e86d0` | `3dbf730` |
+| `tools/function-payload.mjs` | 4,473 | `3f212e7eadcec79ca845dc9317813b9961a69fc651b17bb8ee96f5c22c38cf85` | `31c1c10` |
+| `tools/deploy-functions.mjs` | 2,611 | `697a409a3bd6e38b1fabdf5bd0781edbb01a0bc6d0c5e1cd93e07489fec60b4a` | `a613318` |
+
+The SQL written out in this procedure (5.2) is pinned by being here: the time zone, the corrections audited, the three role probes and the rollback's guard.
+
 ### 5.2 How production is read
 
 **As in K1-5** (5.2 of the K-1 report), unchanged, with the owner's access token, which is never printed or recorded:
 - **`GET /v1/projects/janiqspmhkbsyemkknpv/functions`** for the functions;
-- **`POST /v1/projects/janiqspmhkbsyemkknpv/database/query`** for the database. **Every read is one request:** `set transaction read only;` then the exact check file from `main`;
+- **`POST /v1/projects/janiqspmhkbsyemkknpv/database/query`** for the database. **Every read is one request:** `set transaction read only;` then the exact check file from `1e16cdc` (5.1's table);
 - **the secrets' names,** with K1-5's exact command (the token from the environment). It maps each entry to its `name` before anything is printed; any other shape or status prints only the stop line. It was rehearsed against a mock in K1-5 and ran in K-1's three gates:
 
   ```
@@ -936,6 +955,24 @@ It **asked for three corrections. The owner authorized them** (2026-11-30). **It
 
   **Expected:** `UTC`, `UTC`, any source (recorded), `none`, true.
 - **the corrections audited** (Gate B's rollback): `select count(*) from public.admin_log where action = 'edit' and details::text like '%"kingdom.%';`. A Kingdom correction is audited as an `edit` whose changes name `kingdom.stock.*` or `kingdom.levels.*`; none is possible while the economy is closed.
+- **the `authenticated` role probes** (Gate B, step 7; K2-OPS02): three requests, each in the same read-only form, each switching to the role for its transaction only:
+  - **the control:** `set local role authenticated; select current_user as probe_role, session_user as login_role`. **It must return `authenticated`** (and the login role, recorded). This proves the switch happened, so the two refusals below are the role's own;
+  - **the table:** `set local role authenticated; select day from public.resource_ledger limit 1`. **It must fail with `42501` "permission denied for table resource_ledger";**
+  - **the function:** `set local role authenticated; select public.resource_ledger_add('"probe"'::jsonb)`. **It must fail with `42501` "permission denied for function resource_ledger_add".** The argument isn't an array, so even with execute wrongly granted the function refuses (`bad_arguments`) before writing, and the read-only transaction couldn't write anyway.
+  - **The message matters, not only the code:** a role the session can't switch to also fails with `42501`, but as "permission denied to set role \"authenticated\"" (rehearsed, 5.7). That, or the control returning another role, is a stop: **the probe didn't run, and no other method is tried.** If the query endpoint can't switch roles at all, the gate stops and the procedure returns for review.
+  - **What it is and isn't:** a database-role probe. It shows that the `authenticated` role, as PostgreSQL resolves it, can neither read the table nor call the function. It isn't an end-to-end request with a real player's session, which this procedure doesn't make (5.8).
+- **the rollback's guard** (Gate B's rollback, step 4; K2-OPS03), sent in the same transaction as the down file, just before it:
+
+  ```
+  lock table public.resource_ledger in access exclusive mode;
+  do $guard$ begin
+    if exists (select 1 from public.resource_ledger) then
+      raise exception 'STOP: the resource ledger has rows; nothing is dropped' using errcode = 'P0001';
+    end if;
+  end $guard$;
+  ```
+
+  The lock holds every other reader and writer off until the transaction ends, so the emptiness checked is the emptiness dropped. A row makes the whole transaction fail, and nothing is dropped.
 
 ### 5.3 Gate A: the read-only inspection (its own authorization)
 
@@ -971,27 +1008,33 @@ It **asked for three corrections. The owner authorized them** (2026-11-30). **It
 ### 5.4 Gate B: the migration (the owner's authorization, after Gate A's review)
 
 **Applying and verifying:**
-1. **Re-read Gate A's steps 1 to 7.** They must be unchanged.
+1. **Re-read Gate A's steps 1 to 7.** They must be unchanged. **Check each file this gate uses against 5.1's table** (size and SHA-256).
 2. **Take the file:** `git show 1e16cdc:supabase/migrations/20261128120000_resource_ledger.sql`. Check it has 5,675 bytes, no carriage return, and SHA-256 `d9f7b359…58c6`.
 3. **Apply it** through the query endpoint as one request: `begin;`, the file's exact bytes, then `commit;`. Record the answer. Nothing else is applied.
-4. **Record only this version in the history:**
+4. **Verify what was installed, before the history is touched** (K2-OPS01), each read-only, **even if the apply answered success:**
+   - **`resource_ledger_state.sql`:** true, **`0`**, true, `6613f79f4c0ee9d6bc1d9fc6d39b1ce9`, `postgres`, **false, exactly the three versions;**
+   - **`resource_ledger_verify.sql`: rows 1 to 25 all `ok`, and row 26 not `ok`.** Row 26 is the history entry, which step 5 records; **it is expected false here only,** and not waived: after step 5 it must be `ok`.
+
+   **Anything else is a stop, and the history isn't recorded.** An installed migration and an accepted one are different states: only this checkpoint lets step 5 start.
+5. **Record only this version in the history:**
    - `npx supabase link --project-ref janiqspmhkbsyemkknpv`;
    - `npx supabase migration repair 20261128120000 --status applied --linked`;
    - `npx supabase unlink`.
 
    **Disclosed:** as in L-3, #102 and K1-5, the CLI may create its short-lived login role for this, and Gate B's authorization includes it. Record the outputs.
-5. **Verify,** each read-only:
+6. **Verify,** each read-only:
    - **`resource_ledger_verify.sql`: all 26 rows `ok`.** Row 19 is the function's md5, `6613f79f…`; rows 7 to 13 and 20 to 25 are the privileges of `service_role`, `authenticated`, `anon` and PUBLIC, and the exact access lists. **No row is waived;**
    - **`resource_ledger_state.sql`:** true, **`0`**, true, `6613f79f4c0ee9d6bc1d9fc6d39b1ce9`, `postgres`, true, and exactly the four versions. **The empty dormant ledger** is its `0`;
    - **K-1's contract:** `kingdoms_state.sql` true, **0** plots, 7, `afac33ee…`, `postgres`, true (its history now the four versions); `kingdoms_deploy_verify.sql` 17 of 17; `kingdom_verify.sql` no rows;
    - **R-1's:** `pending_rewards_verify.sql`, 10 of 10, with the md5 unchanged;
    - **the time zone,** unchanged;
-   - **two refused requests with the publishable key** (as `apikey` and bearer):
+   - **two refused requests with the publishable key** (as `apikey` and bearer), the `anon` role over the REST interface:
      - **`POST /rest/v1/rpc/resource_ledger_add`** with `{"p_entries":"probe"}`. **It must answer HTTP 401 with SQLSTATE `42501`.** The argument isn't an array, so even with execute wrongly granted, the function refuses with `MRARG` (400) before writing anything. The rehearsal showed exactly that. **A 400 is itself a stop;**
      - **`GET /rest/v1/resource_ledger?select=day&limit=1`.** **It must answer HTTP 401 with SQLSTATE `42501`.** With select wrongly granted, it answers 200 with no rows (rehearsed). **A 200, even empty, is a stop;**
    - **the functions:** `game` v16 and `admin` v9, unchanged.
+7. **The `authenticated` role probes** (5.2; K2-OPS02): the control returns `authenticated`, and the table and the function each fail with `42501` and their own message. **A failed switch, another role, a row, or `bad_arguments` is a stop.**
 
-**`authenticated`** is checked by the verify rows (8 and 22), which count a role's memberships, so they cover any grant reaching it. The live probes use `anon`, the role a request without a sign-in has. A live probe signed in as a real production account is a decision for the owner (5.8).
+**What covers each role:** `anon` by the REST probes and the verify rows; `authenticated` by the role probes and the verify rows (8 and 22, which count a role's memberships, so they cover any grant reaching it); PUBLIC and `service_role` by the verify rows. **No real player's session is used** (5.8).
 
 **If a step fails, times out, or its answer is unclear:** read `resource_ledger_state.sql`, act only by this table, and **retry, re-apply, repair or roll back nothing automatically.** Each named row was rehearsed (5.7).
 
@@ -1000,22 +1043,30 @@ It **asked for three corrections. The owner authorized them** (2026-11-30). **It
 | Table, rows, function, md5, owner | `history_recorded`, `history_versions` | Meaning | What happens |
 |---|---|---|---|
 | false, empty, false, none, none | false, the three | Not applied | **Stop.** A new apply needs a new authorization |
-| true, 0, true, `6613f79f…`, `postgres` | false, the three | Applied; the history repair is incomplete | **Stop.** Repeating step 4 needs the owner's authorization |
+| true, 0, true, `6613f79f…`, `postgres` | false, the three | Applied; the history repair is incomplete | **At step 4, the expected checkpoint.** After step 5, a stop: repeating step 5 needs the owner's authorization |
 | false, empty, false, none, none | true, the four | Inconsistent: recorded, not present | **Stop.** Investigate first |
-| **true, 0, true, `6613f79f…`, `postgres`** | **true, the four** | **Applied and recorded, exactly as reviewed** | **Go on** with step 5. **This is the only row that goes on** |
+| **true, 0, true, `6613f79f…`, `postgres`** | **true, the four** | **Applied and recorded, exactly as reviewed** | **Go on** with steps 6 and 7. **This is the only row that goes on** |
 | true, any, true, with the md5 or owner not as expected | either | Not the reviewed migration (a CRLF copy gives `1467c7f9…`) | **Stop.** Compare the definition with the reviewed file, and report |
 | true, **more than 0**, … | either | **The ledger isn't empty:** something wrote to it | **Stop.** Nothing should call the function while the economy is closed |
 | **Anything else:** for example the table without the function, another history entry, or a missing, incomplete or malformed result from the check | | **Not a state this procedure expects** | **Stop** (K1-OPS02). Record it, and return it for review. Nothing authorizes an automatic apply, repair, rollback or retry |
+
+**The table describes the migration's state, nothing more** (K2-OPS01). Its "go on" row allows the read-only checks of steps 6 and 7 to run; **it never outweighs one of them.** A verify row not `ok`, a probe not refused as written, or any other contract check failing is a stop, even with the state row exactly as reviewed. Installed and recorded is not accepted: Gate B is accepted only in independent review of every step's evidence.
 
 **Rollback, separately authorized.** It enforces the down file's own prerequisites, written in its header (K1-OPS01's form). **Every prerequisite must hold before anything is dropped; any that doesn't is a stop for review.**
 1. **The economy never ran.** Each of these must hold:
    - **the deployed functions** are ones whose code can't open it: `game` v16 and `admin` v9 (no economy code), or the closed pins (`1e16cdc`, `KINGDOM_ECONOMY` false), with the versions and `ezbr_sha256` recorded at their deploys;
    - **the secrets' names** include neither `KINGDOMS_TEST` nor `KINGDOM_ECONOMY_TEST`;
-   - **no Kingdom correction has been audited:** the count in 5.2 is 0. (The rehearsal's local database, where the tests make corrections, gave 16: the read finds them.)
+   - **no Kingdom correction has been audited:** the count in 5.2 is 0. (On a local database where the tests had made corrections, it gave 16: the read finds them. On a clean one, 0; 5.7.)
 2. **The ledger is empty:** `resource_ledger_state.sql` shows `ledger_rows` 0. **Rows present are a stop:** they are the statistics #86 and staff read, and a drop can't be undone.
 3. **Nothing deployed calls the function.** If Gate C has run, both functions are first rolled back to their previous pins (5.5's rollbacks, separately authorized and verified), then re-read: `game` and `admin` must both be running v16's and v9's code.
-4. **Drop the objects,** through the query endpoint, **as one transaction:** `begin;`, the exact bytes of `supabase/rollback/20261128120000_resource_ledger_down.sql` from `main`, then `commit;`. Record the answer.
-5. **Then the history,** separately: `npx supabase migration repair 20261128120000 --status reverted --linked`, linked and unlinked as in step 4.
+4. **Drop the objects, guarded, as one transaction** (K2-OPS03), through the query endpoint as one request:
+   - `begin;`;
+   - **the guard** (5.2): an exclusive lock on the ledger, then the check that it has no row;
+   - **the down file's exact bytes,** `git show 1e16cdc:supabase/rollback/20261128120000_resource_ledger_down.sql`: **1,024 bytes, no carriage return, SHA-256 `f67286ca…86d0`** (5.1). Anything else is a stop;
+   - `commit;`.
+
+   Record the answer. **The guard makes step 2 hold at the moment of the drop,** not only when it was read: a row written in between makes the transaction fail with "STOP: the resource ledger has rows; nothing is dropped", and the table, its rows and the function stay as they were (rehearsed, 5.7). That failure is a stop for review, like any other.
+5. **Then the history,** separately: `npx supabase migration repair 20261128120000 --status reverted --linked`, linked and unlinked as in Gate B's step 5.
 6. **Verify,** read-only. **The original state, exactly:**
    - **`resource_ledger_state.sql`:** false, empty, false, none, none, false, and exactly the three versions;
    - **the precheck:** rows 2, 3 and 5 `none`, and row 7 the three versions;
@@ -1035,7 +1086,8 @@ It **asked for three corrections. The owner authorized them** (2026-11-30). **It
    - `kingdoms_state.sql` (0 plots) and `kingdoms_deploy_verify.sql` (17 of 17);
    - **the zones: `kingdoms_precheck.sql` row 6 `none`.** `admin` v9's zone editor stays live between gates and could have changed them (as in K1-5);
    - `pending_rewards_verify.sql` (10 of 10);
-   - the time zone.
+   - the time zone;
+   - **each file this gate uses, against 5.1's table** (size and SHA-256).
 
    **Anything else is a stop.**
 2. **The pinned checkout,** outside the repository: `git -c core.autocrlf=false worktree add --detach ../cm-deploy-1e16cdc 1e16cdc`. `git status --porcelain` must be empty.
@@ -1058,14 +1110,22 @@ It **asked for three corrections. The owner authorized them** (2026-11-30). **It
 
 4. **Deploy `game`:** `node tools/deploy-functions.mjs game`, run in the checkout, then check the criteria. The version is expected to be 17; it is read, not assumed. `admin` must still be v9.
 5. **`game`'s boot check:** `POST https://janiqspmhkbsyemkknpv.supabase.co/functions/v1/game` with `{"action":"state"}` and no token. **It must answer 401 `{"error":"Please sign in again."}`.**
-6. **Deploy `admin`:** `node tools/deploy-functions.mjs admin`, in the same checkout, then check the criteria. The version is expected to be 10. `game` must be unchanged since step 4.
-7. **`admin`'s boot check:** `POST …/functions/v1/admin` with `{"action":"meta"}`, with the publishable key as `apikey` and bearer, and no sign-in. **It must answer 401 `{"error":"Please sign in."}`.** It shows only that the new version boots; the capability is checked in step 9.
-8. **The database after both deploys:**
+6. **The checkpoint between the deploys** (K2-OPS04), each read-only, **before `admin` is deployed:**
+   - **the functions:** `game`'s deploy accepted as above (v17, its new `ezbr_sha256`, its boot check); **`admin` still v9,** with Gate A's update time and `ezbr_sha256`;
+   - **`resource_ledger_state.sql`:** still true, **0 rows**, true, `6613f79f…`, `postgres`, true, the four versions;
+   - **`kingdoms_state.sql`:** still **0 plots**, 7 functions, `afac33ee…`, `postgres`, and the four versions;
+   - **`pending_rewards_state.sql`:** md5 `46cea39f…`, 1,329 characters, `postgres`;
+   - **the secrets' names:** neither test name.
+
+   **Anything else is a stop, and `admin` isn't deployed.** If the first deploy has caused any economic activity or drift in a contract, the second mustn't follow it. The full checks still come after both (step 9).
+7. **Deploy `admin`:** `node tools/deploy-functions.mjs admin`, in the same checkout, then check the criteria. The version is expected to be 10. `game` must be unchanged since step 4.
+8. **`admin`'s boot check:** `POST …/functions/v1/admin` with `{"action":"meta"}`, with the publishable key as `apikey` and bearer, and no sign-in. **It must answer 401 `{"error":"Please sign in."}`.** It shows only that the new version boots; the capability is checked in step 10.
+9. **The database after both deploys:**
    - `resource_ledger_state.sql` unchanged: **0 rows**, and `resource_ledger_verify.sql` 26 of 26;
    - `kingdoms_state.sql` 0 plots; `kingdoms_deploy_verify.sql` 17 of 17; `kingdom_verify.sql` no rows;
    - `pending_rewards_verify.sql`, 10 of 10;
-   - both publishable-key probes refused (401, `42501`).
-9. **The owner's live checks, with Kingdoms and the economy closed** (the post-deployment compatibility and regression criteria):
+   - both publishable-key probes refused (401, `42501`), and the three `authenticated` role probes as in Gate B.
+10. **The owner's live checks, with Kingdoms and the economy closed** (the post-deployment compatibility and regression criteria):
    - **the smoke check:** sign in and play normally (a fight, a move, the Gear tab), with no errors. **Loot is as before:** no Kingdom material appears in a fight's outcome (the material roll never runs while closed, and consumes no random number);
    - **nothing of Kingdoms for a player:** no "The Kingdom Lands" at the Crossroads, `(4, 4)` on the Overworld; no Kingdom section on the Hero tab; no "Kingdom materials" in the event banner;
    - **the admin console, as K-1 left it:** the Kingdoms section in the World group says "Kingdoms are closed"; the plots list is empty; a plot looked up by its coordinates is free, with no change offered;
@@ -1075,7 +1135,7 @@ It **asked for three corrections. The owner authorized them** (2026-11-30). **It
      - **a hero's record** has no Kingdom box (no hero has a Kingdom).
    - **This is the one visible production change.** It's for staff, and read-only in effect.
    - **Afterwards:** `resource_ledger_state.sql` still **0 rows**; `kingdoms_state.sql` still **0 plots** and the four versions; `kingdom_verify.sql` no rows; and the corrections audited (5.2), still 0.
-10. **Remove the pinned checkout.**
+11. **Remove the pinned checkout.**
 
 **Rollback, separately authorized, for each function on its own.** A rollback is itself a deploy, with the same acceptance criteria: the script's success; the re-read metadata (one version more: a rollback makes a **new** version), ACTIVE, `verify_jwt` false, a new update time and `ezbr_sha256`, all recorded; the other function unchanged; the boot check, with the same bounded retries. A failed or unclear rollback is a stop, in the same way.
 - **`game`:** the LF checkout at `8eb471d`; the payload check, 27 files, each `matches`, payload `d6a053f4…fa55`; deploy `game`, and check the criteria; the boot check (401 "Please sign in again."). **Cost: none while closed.** v16 has no economy code, and no Kingdom can exist.
@@ -1104,12 +1164,13 @@ It **asked for three corrections. The owner authorized them** (2026-11-30). **It
 | `supabase/checks/resource_ledger_verify.sql` (K2-1) | 26 rows: RLS, no policy, the exact constraints and columns, every role's privileges and the exact access lists, the function's signature, security and md5, and the history | No |
 | `supabase/checks/kingdoms_state.sql`, `kingdoms_deploy_verify.sql`, `kingdoms_precheck.sql` (row 6), `kingdom_verify.sql` (K1-1) | K-1's contract, I-1 and the zones | No |
 | `supabase/checks/pending_rewards_verify.sql`, `pending_rewards_state.sql` (#102) | R-1's function, unchanged | No |
-| The time zone and the corrections audited (5.2) | Written out in this procedure | No |
+| The time zone, the corrections audited and the three `authenticated` role probes (5.2) | Written out in this procedure | No |
+| The rollback's guard (5.2) | Locks the ledger and refuses to go on if it has a row, in the drop's own transaction | Yes (rollback only; it writes nothing itself) |
 | `supabase/rollback/20261128120000_resource_ledger_down.sql` (K2-1) | Drops the function and the table | Yes (rollback only) |
 | `tools/function-payload.mjs` (#102) | What `deploy-functions.mjs <slug>` would upload, checked byte for byte against a pinned revision, with the target and a payload hash | No |
 | `tools/deploy-functions.mjs` | The deploy, one slug at a time | Yes (Gate C only) |
 
-**No new tool or check file.** The two reads written out in 5.2 are single `SELECT`s.
+**No new tool or check file.** The reads written out in 5.2 are single statements, each in the read-only form; the guard runs only inside the rollback's transaction. All are pinned by being in this procedure.
 
 ### 5.7 Rehearsed on the local stack (2026-12-01)
 
@@ -1133,12 +1194,26 @@ On the owner's desktop (Postgres 17.11), with the stack started **without** `sup
 
 **Afterwards:** the test configuration file was put back, the stack was stopped, and the temporary checkouts were removed.
 
+**Rehearsed again for the review's amendments (2026-12-02),** on a fresh stack (`supabase stop --no-backup`, then started without `.env`): **no hero, no plot and no audited correction,** the ledger dropped and the history the three versions, as production's. Every check file was read from `1e16cdc`.
+
+| Rehearsal | Result |
+|---|---|
+| **K2-OPS01, the checkpoint before the history** | Applied from `1e16cdc`'s LF bytes. **State:** true, 0, true, `6613f79f…`, `postgres`, **false, the three versions.** **Verify: rows 1 to 25 all `ok`; row 26 not `ok`** ("the migration history records 20261128120000"). After the repair: 26 of 26, and the four versions |
+| **K2-OPS02, the `authenticated` role probes** | **Control:** `authenticated` (login role `postgres`). **Table:** `42501` "permission denied for table resource_ledger". **Function:** `42501` "permission denied for function resource_ledger_add". **With select and execute wrongly granted to `authenticated`:** the control still `authenticated`; the table answered (a row header, no rows); the function reached its own refusal, `bad_arguments`, and nothing was written (0 rows); verify flagged the grants. **Revoked again:** both refused as before; 26 of 26 |
+| **K2-OPS02, a switch that fails** | As a temporary login role that isn't a member of `authenticated` (dropped afterwards): the control and the table probe both failed with **`42501` "permission denied to set role \"authenticated\""**: the same code as a real refusal, a different message. Hence the control, and the exact messages |
+| **K2-OPS03, an eligible rollback** | **Every prerequisite held:** 0 rows, **0 corrections audited,** 0 plots, the functions closed. The down file from `1e16cdc`: 1,024 bytes, no carriage return, SHA-256 `f67286ca…`. **`begin;`, the guard, the down file, `commit;`:** "LOCK TABLE, DO, DROP FUNCTION, DROP TABLE, COMMIT". The state then "recorded, not present"; after `repair --status reverted`: **the original state exactly** (false, empty, false, none, none, false, the three versions; precheck rows 2, 3 and 5 `none`, row 7 the three; K-1 0 plots, 7 functions; R-1 10 of 10) |
+| **K2-OPS03, a rollback refused** | Re-applied and recorded, then **one row written** through the function (`production`, `ore`, 7). The same transaction: **"ERROR: STOP: the resource ledger has rows; nothing is dropped"** straight after the lock. **Afterwards:** the same row (`2026-12-02`, `production`, `ore`, 7, 1), the table and the function present, md5 `6613f79f…`, 1 row, the four versions, and verify 26 of 26 |
+| **K2-OPS04, the checkpoint between the deploys** | Its database reads, with the functions closed and the ledger emptied again: ledger true, 0, true, `6613f79f…`, `postgres`, true, the four; K-1 0 plots, 7 functions, `postgres`, the four; R-1's state present, `postgres`; the time zone unchanged; `game`'s boot check 401 "Please sign in again." The deploys themselves need production |
+| **The pins** | The twelve files in 5.1's second table, each read with `git show 1e16cdc:<path>`: every size and SHA-256 as listed, no carriage return |
+
+**The same local deviation:** K-1's and R-1's md5s read `70ea886e…` and `f825cc85…` here (CRLF); production gets no waiver. **Afterwards:** `.env` put back, the stack stopped (0 containers), the tree clean.
+
 **Not rehearsed** (they need production): the Management API's endpoints; `supabase link` and the `--linked` repairs; the deploys; production's time zone, owners and `ezbr_sha256` after the deploys. The secrets-name command is K1-5's, rehearsed and run there, unchanged.
 
 ### 5.8 Decisions for the owner (at the gates, not now)
 
 1. **Gate B:** authorizing the CLI's transient login role for the history repair, as in L-3, #102 and K1-5.
-2. **Gate B:** whether a live probe **signed in as a real production account** is wanted, beside the `anon` probes and the verify rows that cover `authenticated`. It would need a production session's token handled during the gate; this procedure proposes not to.
+2. **Gate B: the probes' scope.** This procedure proposes **no real production account's session token:** the `anon` REST probes, the `authenticated` role probes (5.2) and the complete catalog checks instead, as the review of `22721c0` recommends. A live request signed in as a real account would need a production session's token handled during the gate.
 3. **Gate C:**
    - **the order,** `game` then `admin`, as proposed;
    - **the console's ledger section and the dormant "Kingdom materials" multiplier** becoming visible to staff when `admin` is deployed.
@@ -1151,11 +1226,11 @@ On the owner's desktop (Postgres 17.11), with the stack started **without** `sup
 
 | Carried forward | Where |
 |---|---|
-| **K2-1-Q5:** the exact history and pinned migration bytes | 5.1; Gate B steps 1, 2 and 4; the stop table |
-| **K2-1-Q5:** the function's fingerprint and owner | `resource_ledger_state.sql` and verify row 19, Gate B step 5 and Gate C |
-| **K2-1-Q5:** K-1's and R-1's contracts preserved | Gates A (4, 5), B (5) and C (1, 8, 9) |
-| **K2-1-Q5 and the re-review:** the ledger empty while dormant | `ledger_rows` 0 at Gate B, before and after Gate C's deploys, and after the live checks |
-| **K2-1-Q5 and the re-review:** the privilege probes | The two publishable-key probes (Gates B and C); verify rows 7 to 13 and 20 to 25 for every role, `authenticated` included |
+| **K2-1-Q5:** the exact history and pinned migration bytes | 5.1 (the migration and every executable input); Gate B steps 1, 2, 4 and 5; the stop table |
+| **K2-1-Q5:** the function's fingerprint and owner | `resource_ledger_state.sql` and verify row 19: Gate B steps 4 and 6, and Gate C steps 1, 6 and 9 |
+| **K2-1-Q5:** K-1's and R-1's contracts preserved | Gates A (4, 5), B (6) and C (1, 6, 9, 10) |
+| **K2-1-Q5 and the re-review:** the ledger empty while dormant | `ledger_rows` 0 at Gate B (steps 4 and 6), before Gate C, between its deploys, after them, and after the live checks; and, at the moment of any drop, the rollback's guard |
+| **K2-1-Q5 and the re-review:** the privilege probes | The two publishable-key probes for `anon` and the three role probes for `authenticated` (Gates B and C); verify rows 7 to 13 and 20 to 25 for every role, `authenticated` included |
 | **K2-1-Q5:** separate authorization for applying, deploying and rolling back | Each gate, and each rollback, on its own |
 | **The re-review:** production's time zone | Gate A step 6, re-read at Gates B and C |
 | **The re-review:** pinned functions | 5.1's payloads, Gate C steps 2 and 3, and the rollback pins |
@@ -1163,3 +1238,23 @@ On the owner's desktop (Postgres 17.11), with the stack started **without** `sup
 **Not met here, and still outstanding** (4.5 and the re-review's list on #84): settlement days told apart from production days, and the provisional economic bounds (#86); refund headroom across all of gameplay (K-3); and, **before activation,** a repair procedure for a malformed state, what suspending and reopening the economy mean, real devices and screen readers, and a server-first activation procedure.
 
 **After Gate C:** K-2's closeout: an independent operational review, then the record reconciled (this report, CLAUDE.md, #84 and its Project status). #84 stays open until then.
+
+### 5.10 Review corrections (the review of `22721c0`, 2026-12-01)
+
+**The review accepted:**
+- the dormant rollout's architecture, and Gates A, B and C, each separately authorized;
+- every pin, including the rollback payloads, which it cross-checked against K1-5's record;
+- `game` before `admin`, the bounded boot checks, and that nothing ambiguous is repeated automatically;
+- the time-zone check, with any difference a stop and no setting change implied;
+- the intermediate states, and the owner's live checks as the compatibility criteria.
+
+It asked for **four operational amendments. The owner authorized them** (2026-12-02). They are documentation and rehearsal only: no implementation, migration, check file, rollback file or tool changed, and nothing was done in production.
+
+| Finding | The amendment |
+|---|---|
+| **K2-OPS01 (medium):** the history was recorded straight after the apply, before the installation was verified | **Gate B's new step 4:** after the apply, and before the history, the state must be true, 0, true, `6613f79f…`, `postgres`, false, the three versions, **and verify rows 1 to 25 `ok`, with row 26 not `ok`** (it is the history entry, expected false at this point only, and `ok` after step 5). Anything else stops, and the history isn't recorded. **The stop table describes the migration's state only:** its "go on" row lets steps 6 and 7 run, and never outweighs a failed check or probe there |
+| **K2-OPS02 (low):** `authenticated` was probed only through the catalog | **Three database-role probes** (5.2, Gate B's step 7, and again after Gate C's deploys): `set local role authenticated` in the read-only form; a control that must return `authenticated`; then the table and the function, each refused with `42501` and its own message. **A failed switch** also gives `42501`, but "permission denied to set role", so it is told apart and is a stop. If the endpoint can't switch roles, the gate stops and returns for review. Documented as a database-role probe, not an end-to-end signed-in request. **No real account's token** (5.8, the owner's decision) |
+| **K2-OPS03 (medium):** the rollback read the ledger's emptiness in one request and dropped in another, and took the down file from `main` | **The guard, in the drop's own transaction:** an exclusive lock on the ledger, then a check that it has no row, then the down file, so a row written in between aborts everything. **The down file is pinned:** `1e16cdc`, 1,024 bytes, SHA-256 `f67286ca…`. **Rehearsed both ways on a clean stack** (5.7): an eligible rollback with every prerequisite truly met (0 corrections audited this time), and one refused with a row present, the row and the objects left intact |
+| **K2-OPS04 (low):** nothing was re-read between the two deploys, and the checks and tools were read from `main` | **Gate C's new step 6:** after `game`'s deploy and boot check, before `admin`'s: `admin` still v9; the ledger still 0 rows with its md5 and the four versions; 0 plots, K-1's md5 and history; R-1's md5; neither test name. Anything else stops before `admin`. The full checks after both stay. **Every executable input is pinned to `1e16cdc`** (5.1's second table: the nine check files, the down file and the two tools, each with its size and SHA-256), and checked against it before each gate |
+
+**Not repeated:** the rest of 5.7's first rehearsal, as nothing it covered changed.
